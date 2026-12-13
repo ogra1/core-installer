@@ -13,7 +13,7 @@
  * here so regenerating icons.h never clobbers the declaration. */
 extern const lv_image_dsc_t img_wallpaper;
 extern const lv_image_dsc_t img_arrow_shadow;
-extern const lv_image_dsc_t img_ubuntu_logo_64;
+extern const lv_image_dsc_t img_ubuntu_logo;
 
 #include <lvgl/indev/lv_indev.h>
 #include <lvgl/core/lv_group.h>
@@ -375,9 +375,15 @@ static void build_select(void)
 	/* Ubuntu logo: replaces the old computer icon, flush at the card's top edge
 	 * (no top padding). The card has pad_top=28; a negative translate_y cancels it
 	 * so the logo's top touches the card edge, per the Ubuntu style guidelines.
-	 * Scaled to 32px wide - the same width the terminal icon had. */
-	lv_obj_t * logo = make_icon(card, &img_ubuntu_logo_64);
-	lv_obj_set_size(logo, 32, 32);
+	 * The FULL original logo (924x1584 portrait, ratio 0.583) is preserved - no
+	 * cropping, no rounding - scaled to 32px wide (the old icon's width), which
+	 * gives a 32x55 height at the same aspect ratio. */
+	lv_obj_t * logo = make_icon(card, &img_ubuntu_logo);
+	lv_obj_set_size(logo, 32, 55);
+	/* The image is 128x219 (4x supersampled); scale it to fill the 32x55 object
+	 * (same aspect ratio, so no distortion). Without this LVGL draws the image at
+	 * its native size and only the top-left corner is visible. */
+	lv_image_set_align(logo, LV_IMAGE_ALIGN_STRETCH);
 	lv_obj_set_style_translate_y(logo, -28, 0);
 
 	/* Header: title, left-aligned (Yaru dialog style). */
