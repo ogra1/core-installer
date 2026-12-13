@@ -49,6 +49,10 @@ static void ev_focus_raise(lv_event_t * e);
 static lv_obj_t * make_disk_row(lv_obj_t * parent, char letter);
 static lv_obj_t * make_button_row(lv_obj_t * parent);
 static lv_obj_t * make_separator(lv_obj_t * parent);
+static lv_obj_t * make_icon(lv_obj_t * parent, const lv_image_dsc_t * img);
+static lv_obj_t * make_label(lv_obj_t * parent, const char * text,
+			     const lv_font_t * font, lv_color_t color);
+static void make_dialog_header(lv_obj_t * card, const char * title);
 
 /*---- Helpers ------------------------------------------------------------*/
 
@@ -87,6 +91,38 @@ static lv_obj_t * make_separator(lv_obj_t * parent)
 	lv_obj_set_style_border_width(sep, 0, 0);
 	lv_obj_set_style_pad_all(sep, 0, 0);
 	return sep;
+}
+
+/* Shared dialog chrome (Yaru style), used by every screen so they all look
+ * consistent: the Ubuntu logo flush at the card's top edge, a left-aligned
+ * title header, and a separator below it. Content and the bottom button row
+ * are added by the caller after this. */
+static void make_dialog_header(lv_obj_t * card, const char * title)
+{
+	/* Ubuntu logo: the FULL original portrait logo (924x1584, ratio 0.583),
+	 * scaled to 32px wide (the old icon's width) -> 32x55, aspect ratio intact.
+	 * The card has pad_top=28 and a 1px border; translate_y=-30 cancels the
+	 * padding AND lifts the logo 2px higher so its top covers the card's border
+	 * line (otherwise a 1-2px dark line shows above the logo). */
+	lv_obj_t * logo = make_icon(card, &img_ubuntu_logo);
+	lv_obj_set_size(logo, 32, 55);
+	lv_image_set_align(logo, LV_IMAGE_ALIGN_STRETCH);
+	lv_obj_set_style_translate_y(logo, -30, 0);
+
+	/* Header: title, left-aligned. */
+	lv_obj_t * header = lv_obj_create(card);
+	lv_obj_set_size(header, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(header, 0, 0);
+	lv_obj_set_style_pad_all(header, 0, 0);
+	lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START,
+			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(header, 12, 0);
+	make_label(header, title, &lv_font_ubuntu_M_24, YARU_FG);
+
+	/* Separator below the header. */
+	make_separator(card);
 }
 
 static lv_obj_t * make_label(lv_obj_t * parent, const char * text,
@@ -372,34 +408,7 @@ static void build_select(void)
 	lv_obj_t * card = make_card(scr_select);
 	card_objs[SCREEN_SELECT] = card;
 
-	/* Ubuntu logo: replaces the old computer icon, flush at the card's top edge
-	 * (no top padding). The card has pad_top=28; a negative translate_y cancels it
-	 * so the logo's top touches the card edge, per the Ubuntu style guidelines.
-	 * The FULL original logo (924x1584 portrait, ratio 0.583) is preserved - no
-	 * cropping, no rounding - scaled to 32px wide (the old icon's width), which
-	 * gives a 32x55 height at the same aspect ratio. */
-	lv_obj_t * logo = make_icon(card, &img_ubuntu_logo);
-	lv_obj_set_size(logo, 32, 55);
-	/* The image is 128x219 (4x supersampled); scale it to fill the 32x55 object
-	 * (same aspect ratio, so no distortion). Without this LVGL draws the image at
-	 * its native size and only the top-left corner is visible. */
-	lv_image_set_align(logo, LV_IMAGE_ALIGN_STRETCH);
-	lv_obj_set_style_translate_y(logo, -28, 0);
-
-	/* Header: title, left-aligned (Yaru dialog style). */
-	lv_obj_t * header = lv_obj_create(card);
-	lv_obj_set_size(header, LV_PCT(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(header, 0, 0);
-	lv_obj_set_style_pad_all(header, 0, 0);
-	lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START,
-			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(header, 12, 0);
-	make_label(header, "Install Ubuntu Core", &lv_font_ubuntu_M_24, YARU_FG);
-
-	/* Separator below the header. */
-	make_separator(card);
+	make_dialog_header(card, "Install Ubuntu Core");
 
 	/* Sub-title / source image info, left-aligned. */
 	make_label(card, "Select the target disk for the installation.",
@@ -447,13 +456,31 @@ static void build_confirm(void)
 	lv_obj_t * card = make_card(scr_confirm);
 	card_objs[SCREEN_CONFIRM] = card;
 
-	make_icon(card, &img_dialog_question_symbolic_32);
-	make_label(card, "Overwrite /dev/sda ?", &lv_font_ubuntu_M_20, YARU_FG);
-	make_label(card,
+	make_dialog_header(card, "Overwrite /dev/sda ?");
+
+	/* Content: status icon + details. */
+	lv_obj_t * body = lv_obj_create(card);
+	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(body, 0, 0);
+	lv_obj_set_style_pad_all(body, 0, 0);
+	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START,
+			      LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_column(body, 14, 0);
+	make_icon(body, &img_dialog_question_symbolic_32);
+	lv_obj_t * col = lv_obj_create(body);
+	lv_obj_set_size(col, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(col, 0, 0);
+	lv_obj_set_style_pad_all(col, 0, 0);
+	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(col, 6, 0);
+	make_label(col,
 		   "Samsung SSD 970 EVO, 500 GB\nAll data on it will be lost.",
 		   &lv_font_ubuntu_R_14, YARU_FG);
-	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
-		   &lv_font_ubuntu_R_12, YARU_FG);
+	make_label(col, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
+		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
 	lv_obj_t * btns = make_button_row(card);
 
@@ -476,7 +503,9 @@ static void build_writing(void)
 	lv_obj_t * card = make_card(scr_writing);
 	card_objs[SCREEN_WRITING] = card;
 
-	make_label(card, "Writing ubuntu-core-26classic-amd64.img",
+	make_dialog_header(card, "Writing image");
+
+	make_label(card, "ubuntu-core-26classic-amd64.img",
 		   &lv_font_ubuntu_M_16, YARU_FG);
 
 	lv_obj_t * bar = lv_bar_create(card);
@@ -515,14 +544,27 @@ static void build_done(void)
 	lv_obj_t * card = make_card(scr_done);
 	card_objs[SCREEN_DONE] = card;
 
-	lv_obj_t * check = make_icon(card, &img_object_select_symbolic_32);
+	make_dialog_header(card, "Installation complete");
+
+	/* Content: green success check + message. */
+	lv_obj_t * body = lv_obj_create(card);
+	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(body, 0, 0);
+	lv_obj_set_style_pad_all(body, 0, 0);
+	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START,
+			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(body, 14, 0);
+	lv_obj_t * check = make_icon(body, &img_object_select_symbolic_32);
 	/* Recolor the check mark to Yaru success green (the source SVG is grey). */
 	lv_obj_set_style_image_recolor(check, YARU_SUCCESS, 0);
 	lv_obj_set_style_image_recolor_opa(check, LV_OPA_COVER, 0);
-	make_label(card, "Ubuntu Core installed successfully",
-		   &lv_font_ubuntu_M_20, YARU_FG);
+	make_label(body, "Ubuntu Core installed successfully",
+		   &lv_font_ubuntu_R_14, YARU_FG);
 
-	lv_obj_t * restart = make_button(card, "Restart now", true);
+	lv_obj_t * btns = make_button_row(card);
+	lv_obj_t * restart = make_button(btns, "Restart now", true);
 	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
 }
 
@@ -536,14 +578,26 @@ static void build_error(void)
 	lv_obj_t * card = make_card(scr_error);
 	card_objs[SCREEN_ERROR] = card;
 
-	make_icon(card, &img_edit_clear_symbolic_32);
-	make_label(card, "Installation failed", &lv_font_ubuntu_M_20, YARU_FG);
+	make_dialog_header(card, "Installation failed");
+
+	/* Content: error icon + detail. */
+	lv_obj_t * body = lv_obj_create(card);
+	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(body, 0, 0);
+	lv_obj_set_style_pad_all(body, 0, 0);
+	lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START,
+			      LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_column(body, 14, 0);
+	make_icon(body, &img_edit_clear_symbolic_32);
 	/* Destructive red (#c7162b) is too dark on the dark card; Yaru's warning
 	 * orange (#f99b11) reads clearly while still signalling a problem. */
-	make_label(card, "write error at sector 1048576: Input/output error",
+	make_label(body, "write error at sector 1048576: Input/output error",
 		   &lv_font_ubuntu_R_14, YARU_WARNING);
 
-	lv_obj_t * restart = make_button(card, "Restart", false);
+	lv_obj_t * btns = make_button_row(card);
+	lv_obj_t * restart = make_button(btns, "Restart", false);
 	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
 }
 
