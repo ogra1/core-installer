@@ -12,6 +12,7 @@
 /* Wallpaper is generated separately (too large for icons.c); declared
  * here so regenerating icons.h never clobbers the declaration. */
 extern const lv_image_dsc_t img_wallpaper;
+extern const lv_image_dsc_t img_arrow_shadow;
 
 #include <lvgl/indev/lv_indev.h>
 #include <lvgl/core/lv_group.h>
@@ -26,6 +27,11 @@ static lv_obj_t * scr_confirm;
 static lv_obj_t * scr_writing;
 static lv_obj_t * scr_done;
 static lv_obj_t * scr_error;
+static lv_obj_t * card_objs[5];   /* the card of each screen (slide-animated) */
+static int32_t card_center_x[5];  /* cached centered x per card */
+static int32_t card_center_y[5];  /* cached centered y per card */
+static lv_obj_t * wallpaper_obj;  /* full-screen wallpaper (bottom layer) */
+static int active_screen = SCREEN_SELECT;
 
 /*---- Cursor + keyboard focus group --------------------------------------*/
 
@@ -302,14 +308,12 @@ static void create_cursor(void)
      * reads as a real mouse cursor on any background. The image's hot spot
      * is the arrow tip (top-left), so no translate offset is needed. */
     cursor_obj = lv_image_create(lv_layer_sys());
-    lv_image_set_src(cursor_obj, &img_arrow);
+    /* The arrow PNG has its drop shadow baked into the alpha channel, so the
+     * shadow follows the pointer SHAPE. (An LVGL style shadow would blur the
+     * object's transparent rectangular bounds instead - a visible square.) */
+    lv_image_set_src(cursor_obj, &img_arrow_shadow);
     lv_obj_set_style_bg_opa(cursor_obj, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(cursor_obj, 0, 0);
-    lv_obj_set_style_shadow_width(cursor_obj, 2, 0);
-    lv_obj_set_style_shadow_offset_x(cursor_obj, 1, 0);
-    lv_obj_set_style_shadow_offset_y(cursor_obj, 1, 0);
-    lv_obj_set_style_shadow_color(cursor_obj, lv_color_black(), 0);
-    lv_obj_set_style_shadow_opa(cursor_obj, LV_OPA_50, 0);
 }
 
 static void create_focus_ring(void)
@@ -365,6 +369,7 @@ static void build_select(void)
 	lv_obj_set_style_bg_opa(scr_select, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_select);
+	card_objs[SCREEN_SELECT] = card;
 
 	/* Header: icon + title, left-aligned (Yaru dialog style). */
 	lv_obj_t * header = lv_obj_create(card);
@@ -422,6 +427,7 @@ static void build_confirm(void)
 	lv_obj_set_style_bg_opa(scr_confirm, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_confirm);
+	card_objs[SCREEN_CONFIRM] = card;
 
 	make_icon(card, &img_dialog_question_symbolic_32);
 	make_label(card, "Overwrite /dev/sda ?", &lv_font_ubuntu_M_20, YARU_FG);
@@ -450,6 +456,7 @@ static void build_writing(void)
 	lv_obj_set_style_bg_opa(scr_writing, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_writing);
+	card_objs[SCREEN_WRITING] = card;
 
 	make_label(card, "Writing ubuntu-core-26classic-amd64.img",
 		   &lv_font_ubuntu_M_16, YARU_FG);
@@ -488,6 +495,7 @@ static void build_done(void)
 	lv_obj_set_style_bg_opa(scr_done, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_done);
+	card_objs[SCREEN_DONE] = card;
 
 	make_icon(card, &img_object_select_symbolic_32);
 	make_label(card, "Ubuntu Core installed successfully",
@@ -505,6 +513,7 @@ static void build_error(void)
 	lv_obj_set_style_bg_opa(scr_error, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_error);
+	card_objs[SCREEN_ERROR] = card;
 
 	make_icon(card, &img_edit_clear_symbolic_32);
 	make_label(card, "Installation failed", &lv_font_ubuntu_M_20, YARU_FG);
@@ -517,19 +526,27 @@ static void build_error(void)
 
 /*---- Public API ---------------------------------------------------------*/
 
+#define CARD_ANIM_MS 200
+
+static void card_slide_x_cb(void * var, int32_t v)
+{
+	lv_obj_set_x((lv_obj_t *)var, v);
+}
+
+
 /* Persistent full-screen wallpaper on the bottom layer, so it shows behind
  * every screen (screens are transparent). Stretched to the display size. */
 static void create_wallpaper(lv_display_t * disp)
 {
-	lv_obj_t * bg = lv_image_create(lv_layer_bottom());
-	lv_image_set_src(bg, &img_wallpaper);
+	wallpaper_obj = lv_image_create(lv_layer_bottom());
+	lv_image_set_src(wallpaper_obj, &img_wallpaper);
 	/* COVER keeps the aspect ratio and fills the whole widget area, cropping
 	 * any overflow: full-screen wallpaper at any display resolution. */
-	lv_image_set_align(bg, LV_IMAGE_ALIGN_COVER);
-	lv_obj_set_size(bg, lv_display_get_horizontal_resolution(disp),
+	lv_image_set_align(wallpaper_obj, LV_IMAGE_ALIGN_COVER);
+	lv_obj_set_size(wallpaper_obj, lv_display_get_horizontal_resolution(disp),
 			lv_display_get_vertical_resolution(disp));
-	lv_obj_align(bg, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_style_bg_opa(bg, LV_OPA_TRANSP, 0);
+	lv_obj_align(wallpaper_obj, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_style_bg_opa(wallpaper_obj, LV_OPA_TRANSP, 0);
 }
 
 void app_init(lv_display_t * disp)
@@ -575,6 +592,7 @@ void app_indev_attached(lv_indev_t * indev, lv_evdev_type_t type)
 void app_goto(app_screen_t screen)
 {
 	lv_obj_t * target = NULL;
+	app_screen_t prev_screen = active_screen;
 	switch(screen) {
 	case SCREEN_SELECT:  target = scr_select;  break;
 	case SCREEN_CONFIRM: target = scr_confirm; break;
@@ -597,6 +615,65 @@ void app_goto(app_screen_t screen)
 		}
 	}
 
-	lv_screen_load_anim(target, LV_SCREEN_LOAD_ANIM_MOVE_LEFT,
-			    200, 0, false);
+	/* Static-wallpaper transition: the wallpaper lives on the bottom layer and
+	 * NEVER moves; only the card slides. Animating whole screens (the old
+	 * lv_screen_load_anim MOVE_LEFT) dragged the wallpaper along, because the
+	 * bottom layer is repainted in the gap between the two sliding screens.
+	 *
+	 * The card is positioned with an explicit x/y (not lv_obj_center's align),
+	 * because animating lv_obj_set_x fights an active align and leaves the card
+	 * stuck off-center. card_center_x[] caches each card's centered x. */
+	lv_obj_t * old_card = (prev_screen != screen) ? card_objs[prev_screen] : NULL;
+	lv_screen_load(target);
+	active_screen = screen;
+
+	lv_obj_t * card = card_objs[screen];
+	if(card == NULL) return;
+
+	lv_display_t * disp = lv_display_get_default();
+	int32_t disp_w = lv_display_get_horizontal_resolution(disp);
+	int32_t disp_h = lv_display_get_vertical_resolution(disp);
+
+	/* Compute (and cache) the card's centered position with explicit coords. */
+	lv_obj_update_layout(card);
+	int32_t cw = lv_obj_get_width(card);
+	int32_t chh = lv_obj_get_height(card);
+	int32_t center_x = (disp_w - cw) / 2;
+	int32_t center_y = (disp_h - chh) / 2;
+	card_center_x[screen] = center_x;
+	card_center_y[screen] = center_y;
+
+	/* Drop any in-flight animations and park both cards at their center spots. */
+	lv_anim_delete(card, NULL);
+	lv_obj_set_align(card, LV_ALIGN_TOP_LEFT);
+	lv_obj_set_pos(card, center_x, center_y);
+
+	if(old_card != NULL) {
+		lv_anim_delete(old_card, NULL);
+		lv_obj_set_align(old_card, LV_ALIGN_TOP_LEFT);
+		lv_obj_set_pos(old_card, card_center_x[prev_screen], card_center_y[prev_screen]);
+	}
+
+	/* Slide: new card in from the right, old card out to the left, over the
+	 * static wallpaper. */
+	if(old_card != NULL) {
+		lv_anim_t ao;
+		lv_anim_init(&ao);
+		lv_anim_set_var(&ao, old_card);
+		lv_anim_set_exec_cb(&ao, card_slide_x_cb);
+		lv_anim_set_values(&ao, card_center_x[prev_screen],
+				   card_center_x[prev_screen] - disp_w);
+		lv_anim_set_duration(&ao, CARD_ANIM_MS);
+		lv_anim_set_path_cb(&ao, lv_anim_path_ease_in_out);
+		lv_anim_start(&ao);
+	}
+
+	lv_anim_t an;
+	lv_anim_init(&an);
+	lv_anim_set_var(&an, card);
+	lv_anim_set_exec_cb(&an, card_slide_x_cb);
+	lv_anim_set_values(&an, center_x + disp_w, center_x);
+	lv_anim_set_duration(&an, CARD_ANIM_MS);
+	lv_anim_set_path_cb(&an, lv_anim_path_ease_in_out);
+	lv_anim_start(&an);
 }

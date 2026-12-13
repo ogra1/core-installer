@@ -127,6 +127,12 @@ int main(void)
 
 	lv_evdev_discovery_start(evdev_discovery_cb, NULL);
 
+	/* Test hook: CORE_GOTO_SCREEN=<n> jumps to that screen after startup so the
+	 * transition can be captured without input injection. */
+	const char * goto_env = getenv("CORE_GOTO_SCREEN");
+	int goto_screen = goto_env ? atoi(goto_env) : -1;
+	int goto_frame = getenv("CORE_GOTO_FRAME") ? atoi(getenv("CORE_GOTO_FRAME")) : 20;
+
 	LV_LOG_WARN("entering main loop");
 	const char * dump_path = getenv("CORE_DUMP_PPM");
 	/* Dump frame is configurable so a screen reached only after input can be
@@ -135,7 +141,12 @@ int main(void)
 	int frames = 0;
 	for(;;) {
 		lv_timer_handler();
-		if(dump_path && ++frames == dump_frame) {
+		frames++;
+		if(goto_screen >= 0 && frames == goto_frame) {
+			app_goto((app_screen_t)goto_screen);
+			goto_screen = -1; /* once */
+		}
+		if(dump_path && frames == dump_frame) {
 			dump_draw_buf_ppm(disp, dump_path);
 			dump_path = NULL; /* dump once */
 		}
