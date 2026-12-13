@@ -1,0 +1,412 @@
+/* app.c - core-installer UI state machine and screens (M2 mockups).
+ *
+ * Static mockups of the five installer screens per DESIGN.md §5.1, styled
+ * with the Yaru dark theme. Buttons navigate between screens so the whole
+ * flow can be clicked through; real data/writer logic lands in M3/M4.
+ */
+
+#include "app.h"
+#include "theme_yaru.h"
+#include "assets/icons.h"
+
+#include <lvgl/indev/lv_indev.h>
+#include <lvgl/core/lv_group.h>
+
+#include <stdio.h>
+#include <string.h>
+
+/*---- Screen handles -----------------------------------------------------*/
+
+static lv_obj_t * scr_select;
+static lv_obj_t * scr_confirm;
+static lv_obj_t * scr_writing;
+static lv_obj_t * scr_done;
+static lv_obj_t * scr_error;
+
+/*---- Cursor + keyboard focus group --------------------------------------*/
+
+static lv_obj_t * cursor_obj;   /* mouse pointer object */
+static lv_group_t * focus_group; /* keyboard focus group */
+
+/* Forward declarations */
+static void add_focusable(lv_obj_t * obj);
+static void ev_key_esc(lv_event_t * e);
+
+/*---- Helpers ------------------------------------------------------------*/
+
+static lv_obj_t * make_card(lv_obj_t * parent)
+{
+	lv_obj_t * card = lv_obj_create(parent);
+	lv_obj_set_size(card, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_center(card);
+	lv_obj_set_style_bg_color(card, YARU_BASE, 0);
+	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(card, YARU_BORDER, 0);
+	lv_obj_set_style_border_width(card, 1, 0);
+	lv_obj_set_style_radius(card, 6, 0);
+	lv_obj_set_style_pad_all(card, 24, 0);
+	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER,
+			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	return card;
+}
+
+static lv_obj_t * make_label(lv_obj_t * parent, const char * text,
+			     const lv_font_t * font, lv_color_t color)
+{
+	lv_obj_t * l = lv_label_create(parent);
+	lv_label_set_text(l, text);
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_color(l, color, 0);
+	return l;
+}
+
+static lv_obj_t * make_button(lv_obj_t * parent, const char * text, bool primary)
+{
+	lv_obj_t * b = lv_button_create(parent);
+	lv_obj_t * l = lv_label_create(b);
+	lv_label_set_text(l, text);
+
+	if(primary) {
+		lv_obj_set_style_bg_color(b, YARU_ACCENT, 0);
+		lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+		lv_obj_set_style_border_width(b, 0, 0);
+		lv_obj_set_style_text_color(l, YARU_ACCENT_FG, 0);
+	} else {
+		lv_obj_set_style_bg_color(b, YARU_HOVER, 0);
+		lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+		lv_obj_set_style_border_color(b, YARU_BORDER_LIGHT, 0);
+		lv_obj_set_style_border_width(b, 1, 0);
+		lv_obj_set_style_text_color(l, YARU_FG, 0);
+	}
+	lv_obj_set_style_text_font(l, &lv_font_ubuntu_M_14, 0);
+	lv_obj_set_style_radius(b, 6, 0);
+	lv_obj_set_style_pad_all(b, 10, 0);
+	add_focusable(b);
+	lv_obj_add_event_cb(b, ev_key_esc, LV_EVENT_KEY, NULL);
+	return b;
+}
+
+static lv_obj_t * make_icon(lv_obj_t * parent, const lv_image_dsc_t * img)
+{
+	lv_obj_t * im = lv_image_create(parent);
+	lv_image_set_src(im, img);
+	return im;
+}
+
+/*---- Event handlers -----------------------------------------------------*/
+
+static void ev_goto_confirm(lv_event_t * e)
+{
+	(void)e;
+	app_goto(SCREEN_CONFIRM);
+}
+
+static void ev_goto_select(lv_event_t * e)
+{
+	(void)e;
+	app_goto(SCREEN_SELECT);
+}
+
+static void ev_goto_writing(lv_event_t * e)
+{
+	(void)e;
+	app_goto(SCREEN_WRITING);
+}
+
+static void ev_goto_done(lv_event_t * e)
+{
+	(void)e;
+	app_goto(SCREEN_DONE);
+}
+
+
+static void ev_goto_error(lv_event_t * e)
+{
+	(void)e;
+	app_goto(SCREEN_ERROR);
+}
+
+/* ESC key handler: cancel/go back to the previous screen. */
+static void ev_key_esc(lv_event_t * e)
+{
+	(void)e;
+	uint32_t key = lv_indev_get_key(lv_indev_active());
+	if(key == LV_KEY_ESC) {
+		/* Determine current screen and go back */
+		lv_obj_t * active = lv_screen_active();
+		if(active == scr_confirm || active == scr_writing) {
+			app_goto(SCREEN_SELECT);
+		} else if(active == scr_done || active == scr_error) {
+			app_goto(SCREEN_SELECT);
+		}
+	}
+}
+
+
+/*---- Cursor + keyboard setup --------------------------------------------*/
+
+static void create_cursor(void)
+{
+    /* High-contrast pointer: white dot with a dark ring + shadow so it is
+     * clearly visible on any background. Created visible (not hidden). */
+    cursor_obj = lv_obj_create(lv_layer_sys());
+    lv_obj_remove_style_all(cursor_obj);
+    lv_obj_set_size(cursor_obj, 16, 16);
+    lv_obj_set_style_translate_x(cursor_obj, -8, 0);
+    lv_obj_set_style_translate_y(cursor_obj, -8, 0);
+    lv_obj_set_style_radius(cursor_obj, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(cursor_obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(cursor_obj, lv_color_white(), 0);
+    lv_obj_set_style_border_width(cursor_obj, 2, 0);
+    lv_obj_set_style_border_color(cursor_obj, lv_color_black(), 0);
+    lv_obj_set_style_shadow_width(cursor_obj, 4, 0);
+    lv_obj_set_style_shadow_color(cursor_obj, lv_color_black(), 0);
+    lv_obj_set_style_shadow_opa(cursor_obj, LV_OPA_50, 0);
+}
+
+static void setup_keyboard(void)
+{
+    focus_group = lv_group_create();
+    lv_group_set_default(focus_group);
+}
+
+/* Add a focusable object to the group and give it focus styling. */
+static void add_focusable(lv_obj_t * obj)
+{
+    lv_group_add_obj(focus_group, obj);
+    lv_obj_add_state(obj, LV_STATE_FOCUS_KEY);
+}
+
+
+/*---- Cursor visibility --------------------------------------------------*/
+
+/* Desktop installer: the pointer cursor is always visible. */
+void app_show_cursor(void)
+{
+    if(cursor_obj) lv_obj_set_hidden(cursor_obj, false);
+}
+
+/*---- Screens -------------------------------------------------------------*/
+
+static void build_select(void)
+{
+	scr_select = lv_obj_create(NULL);
+	lv_obj_set_style_bg_color(scr_select, YARU_BG, 0);
+	lv_obj_set_style_bg_opa(scr_select, LV_OPA_COVER, 0);
+
+	lv_obj_t * card = make_card(scr_select);
+
+	/* Header: icon + title. */
+	lv_obj_t * header = lv_obj_create(card);
+	lv_obj_set_size(header, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(header, 0, 0);
+	lv_obj_set_style_pad_all(header, 0, 0);
+	lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_CENTER,
+			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	make_icon(header, &img_computer_symbolic_32);
+	make_label(header, "Install Ubuntu Core", &lv_font_ubuntu_M_24, YARU_FG);
+
+	/* Source image info row. */
+	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
+		   &lv_font_ubuntu_R_14, YARU_FG);
+
+	/* Target disk list (mock). */
+	lv_obj_t * disks = lv_obj_create(card);
+	lv_obj_set_size(disks, 420, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(disks, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(disks, 0, 0);
+	lv_obj_set_style_pad_all(disks, 8, 0);
+	lv_obj_set_flex_flow(disks, LV_FLEX_FLOW_COLUMN);
+
+	for(int i = 0; i < 2; i++) {
+		lv_obj_t * row = lv_obj_create(disks);
+		lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+		lv_obj_set_style_bg_color(row, YARU_HOVER, 0);
+		lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+		lv_obj_set_style_border_width(row, 0, 0);
+		lv_obj_set_style_radius(row, 6, 0);
+		lv_obj_set_style_pad_all(row, 10, 0);
+		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START,
+				      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		make_icon(row, &img_drive_harddisk_symbolic_24);
+		char buf[128];
+		snprintf(buf, sizeof(buf), "  /dev/sd%c  ·  Samsung SSD 970 EVO  ·  500 GB",
+			 i == 0 ? 'a' : 'b');
+		make_label(row, buf, &lv_font_ubuntu_R_14, YARU_FG);
+	}
+
+	/* Buttons. */
+	lv_obj_t * btns = lv_obj_create(card);
+	lv_obj_set_size(btns, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(btns, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(btns, 0, 0);
+	lv_obj_set_style_pad_all(btns, 0, 0);
+	lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(btns, LV_FLEX_ALIGN_CENTER,
+			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	lv_obj_t * install = make_button(btns, "Install…", true);
+	lv_obj_add_event_cb(install, ev_goto_confirm, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t * quit = make_button(btns, "Quit", false);
+	lv_obj_add_event_cb(quit, ev_goto_select, LV_EVENT_CLICKED, NULL);
+}
+
+static void build_confirm(void)
+{
+	scr_confirm = lv_obj_create(NULL);
+	lv_obj_set_style_bg_color(scr_confirm, YARU_BG, 0);
+	lv_obj_set_style_bg_opa(scr_confirm, LV_OPA_COVER, 0);
+
+	lv_obj_t * card = make_card(scr_confirm);
+
+	make_icon(card, &img_edit_clear_symbolic_32);
+	make_label(card, "Overwrite /dev/sda ?", &lv_font_ubuntu_M_20, YARU_FG);
+	make_label(card,
+		   "Samsung SSD 970 EVO, 500 GB\nAll data on it will be lost.",
+		   &lv_font_ubuntu_R_14, YARU_FG);
+	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
+		   &lv_font_ubuntu_R_12, YARU_FG);
+
+	lv_obj_t * btns = lv_obj_create(card);
+	lv_obj_set_size(btns, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(btns, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(btns, 0, 0);
+	lv_obj_set_style_pad_all(btns, 0, 0);
+	lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
+
+	lv_obj_t * cancel = make_button(btns, "Cancel", false);
+	lv_obj_add_event_cb(cancel, ev_goto_select, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t * go = make_button(btns, "Install", false);
+	lv_obj_set_style_bg_color(go, YARU_DESTRUCTIVE, 0);
+	lv_obj_set_style_text_color(lv_obj_get_child(go, 0), YARU_ACCENT_FG, 0);
+	lv_obj_add_event_cb(go, ev_goto_writing, LV_EVENT_CLICKED, NULL);
+}
+
+static void build_writing(void)
+{
+	scr_writing = lv_obj_create(NULL);
+	lv_obj_set_style_bg_color(scr_writing, YARU_BG, 0);
+	lv_obj_set_style_bg_opa(scr_writing, LV_OPA_COVER, 0);
+
+	lv_obj_t * card = make_card(scr_writing);
+
+	make_label(card, "Writing ubuntu-core-26classic-amd64.img",
+		   &lv_font_ubuntu_M_16, YARU_FG);
+
+	lv_obj_t * bar = lv_bar_create(card);
+	lv_obj_set_size(bar, 420, 12);
+	lv_bar_set_range(bar, 0, 100);
+	lv_bar_set_value(bar, 42, LV_ANIM_OFF);
+	lv_obj_set_style_bg_color(bar, YARU_ACCENT, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(bar, YARU_BASE, LV_PART_MAIN);
+
+	make_label(card, "42%  ·  512 MB / 1.2 GB  ·  84 MB/s  ·  ETA 0:14",
+		   &lv_font_ubuntu_R_14, YARU_FG);
+
+	/* Demo navigation so the whole state machine is clickable in M2;
+	 * the real writer engine (M4) replaces these with actual progress. */
+	lv_obj_t * btns = lv_obj_create(card);
+	lv_obj_set_size(btns, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(btns, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(btns, 0, 0);
+	lv_obj_set_style_pad_all(btns, 0, 0);
+	lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
+
+	lv_obj_t * done = make_button(btns, "Simulate success", false);
+	lv_obj_add_event_cb(done, ev_goto_done, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t * err = make_button(btns, "Simulate failure", false);
+	lv_obj_add_event_cb(err, ev_goto_error, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t * cancel = make_button(btns, "Cancel", false);
+	lv_obj_add_event_cb(cancel, ev_goto_select, LV_EVENT_CLICKED, NULL);
+}
+
+static void build_done(void)
+{
+	scr_done = lv_obj_create(NULL);
+	lv_obj_set_style_bg_color(scr_done, YARU_BG, 0);
+	lv_obj_set_style_bg_opa(scr_done, LV_OPA_COVER, 0);
+
+	lv_obj_t * card = make_card(scr_done);
+
+	make_icon(card, &img_object_select_symbolic_32);
+	make_label(card, "Ubuntu Core installed successfully",
+		   &lv_font_ubuntu_M_20, YARU_FG);
+
+	lv_obj_t * restart = make_button(card, "Restart now", true);
+	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
+}
+
+static void build_error(void)
+{
+	scr_error = lv_obj_create(NULL);
+	lv_obj_set_style_bg_color(scr_error, YARU_BG, 0);
+	lv_obj_set_style_bg_opa(scr_error, LV_OPA_COVER, 0);
+
+	lv_obj_t * card = make_card(scr_error);
+
+	make_icon(card, &img_edit_clear_symbolic_32);
+	make_label(card, "Installation failed", &lv_font_ubuntu_M_20, YARU_FG);
+	make_label(card, "write error at sector 1048576: Input/output error",
+		   &lv_font_ubuntu_R_14, YARU_DESTRUCTIVE);
+
+	lv_obj_t * restart = make_button(card, "Restart", false);
+	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
+}
+
+/*---- Public API ---------------------------------------------------------*/
+
+void app_init(lv_display_t * disp)
+{
+	(void)disp;
+	create_cursor();
+	setup_keyboard();
+	build_select();
+	build_confirm();
+	build_writing();
+	build_done();
+	build_error();
+	lv_screen_load(scr_select);
+}
+
+/* Wire a discovered indev: assign cursor (pointer) or focus group (keypad).
+ * Called from the evdev discovery callback in main.c. */
+void app_indev_attached(lv_indev_t * indev, lv_evdev_type_t type)
+{
+	/* Prefer the evdev-reported type (REL/ABS = pointer, KEY = keypad);
+	 * fall back to the LVGL indev type. */
+	bool is_pointer = (type == LV_EVDEV_TYPE_REL || type == LV_EVDEV_TYPE_ABS)
+		|| lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER;
+	bool is_keypad = (type == LV_EVDEV_TYPE_KEY)
+		|| lv_indev_get_type(indev) == LV_INDEV_TYPE_KEYPAD;
+
+	if(is_pointer && cursor_obj) {
+		lv_indev_set_cursor(indev, cursor_obj);
+	}
+	if(is_keypad && focus_group) {
+		lv_indev_set_group(indev, focus_group);
+	}
+}
+
+void app_goto(app_screen_t screen)
+{
+	lv_obj_t * target = NULL;
+	switch(screen) {
+	case SCREEN_SELECT:  target = scr_select;  break;
+	case SCREEN_CONFIRM: target = scr_confirm; break;
+	case SCREEN_WRITING: target = scr_writing; break;
+	case SCREEN_DONE:    target = scr_done;    break;
+	case SCREEN_ERROR:   target = scr_error;   break;
+	}
+	if(target) {
+		lv_screen_load_anim(target, LV_SCREEN_LOAD_ANIM_MOVE_LEFT,
+				    200, 0, false);
+	}
+}

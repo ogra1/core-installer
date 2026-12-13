@@ -1,7 +1,7 @@
 # core-installer - graphical installer for Ubuntu Core disk images
 #
-# M1: build LVGL (vendored) + a trivial DRM "hello" app to validate the
-# toolchain end-to-end inside the test VM.
+# M2: Yaru dark theme + Ubuntu font + icon pipeline + static screen
+# mockups, built on LVGL (vendored) with its built-in DRM + evdev drivers.
 #
 # Build:
 #   cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -14,7 +14,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(core_installer
-    VERSION 0.1.0
+    VERSION 0.2.0
     LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
@@ -52,7 +52,27 @@ add_subdirectory(third_party/lv_port_linux/lvgl EXCLUDE_FROM_ALL)
 
 #---- core-installer app --------------------------------------------------
 add_executable(core-installer
-    src/main.c)
+    src/main.c
+    src/ui/app.c
+    src/ui/theme_yaru.c
+    src/ui/assets/icons.c
+    src/ui/fonts/lv_font_ubuntu_R_12.c
+    src/ui/fonts/lv_font_ubuntu_R_14.c
+    src/ui/fonts/lv_font_ubuntu_R_16.c
+    src/ui/fonts/lv_font_ubuntu_R_20.c
+    src/ui/fonts/lv_font_ubuntu_R_24.c
+    src/ui/fonts/lv_font_ubuntu_R_32.c
+    src/ui/fonts/lv_font_ubuntu_M_14.c
+    src/ui/fonts/lv_font_ubuntu_M_16.c
+    src/ui/fonts/lv_font_ubuntu_M_20.c
+    src/ui/fonts/lv_font_ubuntu_M_24.c
+    src/ui/fonts/lv_font_ubuntu_M_32.c
+    src/ui/fonts/lv_font_ubuntu_L_32.c
+    src/ui/fonts/lv_font_ubuntu_L_48.c)
+
+target_include_directories(core-installer PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui)
 
 target_link_libraries(core-installer PRIVATE lvgl::lvgl)
 

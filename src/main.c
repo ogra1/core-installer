@@ -1,9 +1,8 @@
-/* src/main.c - core-installer M1 smoke test
+/* src/main.c - core-installer appliance entry point.
  *
- * Minimal LVGL application on top of the built-in Linux DRM driver
- * (dumb buffers) and evdev input. Renders a Yaru-dark styled label so we
- * can verify the whole toolchain (CMake -> LVGL -> DRM -> framebuffer)
- * inside the test VM before any real installer UI exists.
+ * M2: Yaru dark theme + static screen mockups (SELECT → CONFIRM →
+ * WRITING → DONE|ERROR) on top of the built-in Linux DRM driver (dumb
+ * buffers) and evdev input.
  *
  * With LV_USE_OS == LV_OS_NONE the app owns the tick: we install a
  * clock_gettime() based tick callback and drive lv_timer_handler() in a
@@ -12,13 +11,17 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <lvgl.h>
 #include <lvgl/drivers/display/lv_linux_drm.h>
 #include <lvgl/drivers/indev/lv_evdev.h>
+
+#include "ui/theme_yaru.h"
+#include "ui/app.h"
+
+#include <lvgl/drivers/display/lv_linux_drm.h>
 
 /*---- Tick ------------------------------------------------------------*/
 
@@ -29,60 +32,13 @@ static uint32_t core_tick_get(void)
 	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 }
 
-/*---- Yaru-dark palette (matches docs/DESIGN.md) -----------------------*/
-
-#define COL_BG          lv_color_hex(0x2c2c2c)
-#define COL_BASE        lv_color_hex(0x272727)
-#define COL_FG          lv_color_hex(0xf7f7f7)
-#define COL_ACCENT      lv_color_hex(0xe95420)
-#define COL_BORDER      lv_color_hex(0x181818)
-
-/*---- UI ----------------------------------------------------------------*/
-
-static void build_ui(void)
-{
-	lv_obj_t * scr = lv_screen_active();
-	lv_obj_set_style_bg_color(scr, COL_BG, 0);
-	lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-
-	/* Centred card on the base colour. */
-	lv_obj_t * card = lv_obj_create(scr);
-	lv_obj_set_size(card, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_center(card);
-	lv_obj_set_style_bg_color(card, COL_BASE, 0);
-	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_color(card, COL_BORDER, 0);
-	lv_obj_set_style_border_width(card, 1, 0);
-	lv_obj_set_style_radius(card, 8, 0);
-	lv_obj_set_style_pad_all(card, 32, 0);
-	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER,
-			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t * title = lv_label_create(card);
-	lv_label_set_text(title, LV_SYMBOL_DRIVE " core-installer");
-	lv_obj_set_style_text_color(title, COL_FG, 0);
-	/* Use the default builtin font (montserrat_14) for M1; the Ubuntu
-	 * font pipeline lands in M2. */
-
-	lv_obj_t * sub = lv_label_create(card);
-	lv_label_set_text(sub, "M1 smoke test - DRM dumb buffers + evdev");
-	lv_obj_set_style_text_color(sub, COL_ACCENT, 0);
-
-	lv_obj_t * hint = lv_label_create(card);
-	lv_label_set_text(hint, "Move the mouse / tap the screen");
-	lv_obj_set_style_text_color(hint, COL_FG, 0);
-	lv_obj_set_style_text_opa(hint, LV_OPA_60, 0);
-}
-
 /*---- Input -------------------------------------------------------------*/
 
-/* evdev discovery creates an indev per device as they appear. */
 static void evdev_discovery_cb(lv_indev_t * indev, lv_evdev_type_t type, void * user_data)
 {
-	(void)indev;
 	(void)user_data;
-	LV_LOG_INFO("evdev discovered (type=%d)", (int)type);
+	LV_LOG_INFO("evdev discovered: type=%d", (int)type);
+	app_indev_attached(indev, type);
 }
 
 /*---- Display -----------------------------------------------------------*/
@@ -114,28 +70,72 @@ static lv_display_t * init_display(void)
 	return disp;
 }
 
+
+/*---- Debug: dump the active draw buffer to a PPM -----------------------*/
+/* Triggered by CORE_DUMP_PPM=/path env var. Dumps the LVGL render buffer
+ * after the first full refresh, bypassing DRM/virtio capture quirks. */
+static void dump_draw_buf_ppm(lv_display_t * disp, const char * path)
+{
+	lv_draw_buf_t * buf = lv_display_get_buf_active(disp);
+	if(buf == NULL || buf->data == NULL) {
+		LV_LOG_WARN("dump: no active draw buffer");
+		return;
+	}
+	uint32_t w = buf->header.w;
+	uint32_t h = buf->header.h;
+	uint32_t stride = buf->header.stride;
+
+	FILE * f = fopen(path, "wb");
+	if(f == NULL) {
+		LV_LOG_ERROR("dump: cannot open %s", path);
+		return;
+	}
+	fprintf(f, "P6\n%u %u\n255\n", w, h);
+	for(uint32_t y = 0; y < h; y++) {
+		uint8_t * row = buf->data + (size_t)y * stride;
+		for(uint32_t x = 0; x < w; x++) {
+			/* LVGL XRGB8888 in LE memory is [B,G,R,X] at bytes 0,1,2,3
+			 * (uint32 = 0xff<<24 | r<<16 | g<<8 | b). */
+			uint8_t * p = row + (size_t)x * 4;
+			fputc(p[2], f);
+			fputc(p[1], f);
+			fputc(p[0], f);
+		}
+	}
+	fclose(f);
+	LV_LOG_INFO("dump: wrote %s (%ux%u stride=%u)", path, w, h, stride);
+}
+
 /*---- main --------------------------------------------------------------*/
 
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	LV_LOG_INFO("core-installer M1 starting");
+	LV_LOG_INFO("core-installer M2 starting");
 
 	lv_init();
 	lv_tick_set_cb(core_tick_get);
 
-	if(init_display() == NULL) {
+	lv_display_t * disp = init_display();
+	if(disp == NULL) {
 		fprintf(stderr, "FATAL: could not initialise DRM display\n");
 		return 1;
 	}
 
+	theme_yaru_init(disp);
+	app_init(disp);
+
 	lv_evdev_discovery_start(evdev_discovery_cb, NULL);
 
-	build_ui();
-
-	LV_LOG_INFO("entering main loop");
+	LV_LOG_WARN("entering main loop");
+	const char * dump_path = getenv("CORE_DUMP_PPM");
+	int frames = 0;
 	for(;;) {
 		lv_timer_handler();
+		if(dump_path && ++frames == 10) {
+			dump_draw_buf_ppm(disp, dump_path);
+			dump_path = NULL; /* dump once */
+		}
 		usleep(5000); /* 5 ms */
 	}
 

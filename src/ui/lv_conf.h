@@ -20,7 +20,6 @@
 #define LV_USE_STDLIB_STRING    LV_STDLIB_BUILTIN
 #define LV_USE_STDLIB_SPRINTF   LV_STDLIB_BUILTIN
 #define LV_MEM_SIZE             (192U * 1024U)
-#define LV_MEM_POOL_EXPAND_SIZE 0
 
 /*---- OS --------------------------------------------------------------*/
 /* No RTOS: the app feeds the tick itself (see src/main.c). */
