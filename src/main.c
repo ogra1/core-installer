@@ -133,6 +133,12 @@ int main(void)
 	int goto_screen = goto_env ? atoi(goto_env) : -1;
 	int goto_frame = getenv("CORE_GOTO_FRAME") ? atoi(getenv("CORE_GOTO_FRAME")) : 20;
 
+	/* Test hook: CORE_SELECT_DISK=<n> selects disk n on the SELECT screen
+	 * before any screen jump, so the CONFIRM rebuild path can be exercised
+	 * without working key injection. */
+	const char * sel_env = getenv("CORE_SELECT_DISK");
+	int sel_disk = sel_env ? atoi(sel_env) : -1;
+
 	LV_LOG_WARN("entering main loop");
 	const char * dump_path = getenv("CORE_DUMP_PPM");
 	/* Dump frame is configurable so a screen reached only after input can be
@@ -142,6 +148,10 @@ int main(void)
 	for(;;) {
 		lv_timer_handler();
 		frames++;
+		if(sel_disk >= 0 && frames == 5) {
+			app_select_disk(sel_disk);
+			sel_disk = -1; /* once */
+		}
 		if(goto_screen >= 0 && frames == goto_frame) {
 			app_goto((app_screen_t)goto_screen);
 			goto_screen = -1; /* once */

@@ -50,11 +50,14 @@ static core_disk_t g_disks[CORE_MAX_DISKS]; /* enumerated target disks */
 static int g_disk_count = 0;              /* number of valid entries above */
 static int g_selected_disk = 0;           /* index into g_disks (SELECT) */
 static int g_confirm_disk = 0;            /* index chosen on CONFIRM */
+static lv_obj_t * g_disk_list = NULL;     /* the SELECT screen disk list container */
 
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
 static void ev_key_esc(lv_event_t * e);
 static void ev_focus_raise(lv_event_t * e);
+static void ev_disk_row_focused(lv_event_t * e);
+static void build_confirm(void);
 static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk);
 static lv_obj_t * make_button_row(lv_obj_t * parent);
 static lv_obj_t * make_separator(lv_obj_t * parent);
@@ -221,6 +224,46 @@ static void ev_disk_row_clicked(lv_event_t * e)
 	}
 }
 
+/* Select disk index idx programmatically (test hook helper): check that row,
+ * uncheck the others, record the selection. Mirrors ev_disk_row_focused. */
+void app_select_disk(int idx)
+{
+	if(g_disk_list == NULL || idx < 0 || idx >= g_disk_count) return;
+	lv_obj_t * row = lv_obj_get_child(g_disk_list, idx);
+	if(row == NULL) return;
+	uint32_t cnt = lv_obj_get_child_count(g_disk_list);
+	for(uint32_t i = 0; i < cnt; i++) {
+		lv_obj_t * sib = lv_obj_get_child(g_disk_list, i);
+		if(sib == row) {
+			lv_obj_add_state(sib, LV_STATE_CHECKED);
+		} else {
+			lv_obj_remove_state(sib, LV_STATE_CHECKED);
+		}
+	}
+	g_selected_disk = idx;
+}
+
+/* Keyboard focus must track the selection too: LV_EVENT_CLICKED only fires
+ * on pointer clicks, so with arrow-key navigation (the appliance's only
+ * input) the checked state and g_selected_disk would never update and the
+ * CONFIRM screen would always show the first disk. On focus: check this row,
+ * uncheck the others, record the selection. */
+static void ev_disk_row_focused(lv_event_t * e)
+{
+	lv_obj_t * row = lv_event_get_target(e);
+	lv_obj_t * parent = lv_obj_get_parent(row);
+	uint32_t cnt = lv_obj_get_child_count(parent);
+	for(uint32_t i = 0; i < cnt; i++) {
+		lv_obj_t * sib = lv_obj_get_child(parent, i);
+		if(sib == row) {
+			lv_obj_add_state(sib, LV_STATE_CHECKED);
+			g_selected_disk = (int)i;
+		} else {
+			lv_obj_remove_state(sib, LV_STATE_CHECKED);
+		}
+	}
+}
+
 /* A selectable target-disk row: icon + description, click-to-select, and
  * keyboard-focusable so the focus ring can land on it. */
 static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk)
@@ -256,6 +299,7 @@ static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk)
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
 
 	lv_obj_add_event_cb(row, ev_disk_row_clicked, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(row, ev_disk_row_focused, LV_EVENT_FOCUSED, NULL);
 	add_focusable(row);
 	return row;
 }
@@ -282,6 +326,10 @@ static lv_obj_t * make_button_row(lv_obj_t * parent)
 static void ev_goto_confirm(lv_event_t * e)
 {
 	(void)e;
+	/* Screens are built once at startup and app_goto only slides pre-built
+	 * cards, so rebuild the CONFIRM card now to reflect the disk selected
+	 * on the SELECT screen (build_confirm is idempotent). */
+	build_confirm();
 	app_goto(SCREEN_CONFIRM);
 }
 
@@ -495,6 +543,7 @@ static void build_select(void)
 	lv_obj_set_style_pad_row(disks, 8, 0);
 	lv_obj_set_scroll_dir(disks, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(disks, LV_SCROLLBAR_MODE_AUTO);
+	g_disk_list = disks;
 
 	g_disk_count = core_disks_enumerate(g_disks, CORE_MAX_DISKS);
 	g_selected_disk = 0;
@@ -522,6 +571,14 @@ static void build_select(void)
 static void build_confirm(void)
 {
 	cur_group = scr_group[SCREEN_CONFIRM];
+	/* Idempotent: drop the previous card (and its stale Cancel-button
+	 * pointer) before rebuilding, so repeated navigation never leaks cards
+	 * and the title/detail always match the current selection. */
+	if(scr_confirm != NULL) {
+		lv_obj_delete(scr_confirm);
+		scr_confirm = NULL;
+	}
+	cancel_btns[SCREEN_CONFIRM] = NULL;
 	scr_confirm = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_confirm, YARU_BG, 0);
 	lv_obj_set_style_bg_opa(scr_confirm, LV_OPA_TRANSP, 0);
@@ -529,7 +586,9 @@ static void build_confirm(void)
 	lv_obj_t * card = make_card(scr_confirm);
 	card_objs[SCREEN_CONFIRM] = card;
 
-	/* M3: confirm the disk actually selected on the SELECT screen. */
+	/* M3: confirm the disk actually selected on the SELECT screen. This card
+	 * is rebuilt on every navigation to CONFIRM (see ev_goto_confirm), so
+	 * g_selected_disk is current here. */
 	g_confirm_disk = g_selected_disk;
 	if(g_confirm_disk < 0 || g_confirm_disk >= g_disk_count) g_confirm_disk = 0;
 	const core_disk_t * disk = (g_disk_count > 0) ? &g_disks[g_confirm_disk] : NULL;

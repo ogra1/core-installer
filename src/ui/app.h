@@ -29,4 +29,8 @@ void app_goto(app_screen_t screen);
  *  (keypad). Call from the evdev discovery callback. */
 void app_indev_attached(lv_indev_t * indev, lv_evdev_type_t type);
 
+/** Select disk index `idx` on the SELECT screen (updates the checked row and
+ *  g_selected_disk). Test hook helper; no-op if out of range. */
+void app_select_disk(int idx);
+
 #endif /*APP_H*/
