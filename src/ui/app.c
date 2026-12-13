@@ -37,26 +37,45 @@ static void ev_key_esc(lv_event_t * e);
 static void ev_focus_raise(lv_event_t * e);
 static lv_obj_t * make_disk_row(lv_obj_t * parent, char letter);
 static lv_obj_t * make_button_row(lv_obj_t * parent);
+static lv_obj_t * make_separator(lv_obj_t * parent);
 
 /*---- Helpers ------------------------------------------------------------*/
 
 static lv_obj_t * make_card(lv_obj_t * parent)
 {
 	lv_obj_t * card = lv_obj_create(parent);
-	/* Fixed width so percentage-width children (e.g. the right-aligned
-	 * button row) resolve unambiguously; height stays content-sized. */
-	lv_obj_set_size(card, 480, LV_SIZE_CONTENT);
+	/* Generous fixed width so the dialog has presence on a large screen and
+	 * percentage-width children (e.g. the right-aligned button row) resolve
+	 * unambiguously; height stays content-sized. */
+	lv_obj_set_size(card, 600, LV_SIZE_CONTENT);
 	lv_obj_center(card);
 	lv_obj_set_style_bg_color(card, YARU_BASE, 0);
 	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_color(card, YARU_BORDER, 0);
 	lv_obj_set_style_border_width(card, 1, 0);
-	lv_obj_set_style_radius(card, 6, 0);
-	lv_obj_set_style_pad_all(card, 24, 0);
+	lv_obj_set_style_radius(card, 8, 0);
+	/* Balanced padding: a little more at the top/bottom, consistent sides. */
+	lv_obj_set_style_pad_all(card, 28, 0);
+	lv_obj_set_style_pad_row(card, 14, 0); /* even gap between rows */
 	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER,
-			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	/* Main axis start (content flows top-down); cross axis stretch so full
+	 * width rows (separator, button row) span the card. Individual rows that
+	 * should be left-aligned do so via their own width/alignment. */
+	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START,
+			      LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 	return card;
+}
+
+/* A thin horizontal separator line (Yaru uses these below dialog headers). */
+static lv_obj_t * make_separator(lv_obj_t * parent)
+{
+	lv_obj_t * sep = lv_obj_create(parent);
+	lv_obj_set_size(sep, LV_PCT(100), 1);
+	lv_obj_set_style_bg_color(sep, YARU_BORDER_LIGHT, 0);
+	lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_width(sep, 0, 0);
+	lv_obj_set_style_pad_all(sep, 0, 0);
+	return sep;
 }
 
 static lv_obj_t * make_label(lv_obj_t * parent, const char * text,
@@ -330,37 +349,45 @@ static void build_select(void)
 
 	lv_obj_t * card = make_card(scr_select);
 
-	/* Header: icon + title. */
+	/* Header: icon + title, left-aligned (Yaru dialog style). */
 	lv_obj_t * header = lv_obj_create(card);
-	lv_obj_set_size(header, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_size(header, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(header, 0, 0);
 	lv_obj_set_style_pad_all(header, 0, 0);
 	lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_CENTER,
+	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START,
 			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(header, 12, 0);
 	make_icon(header, &img_computer_symbolic_32);
 	make_label(header, "Install Ubuntu Core", &lv_font_ubuntu_M_24, YARU_FG);
 
-	/* Source image info row. */
-	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
-		   &lv_font_ubuntu_R_14, YARU_FG);
+	/* Separator below the header. */
+	make_separator(card);
 
-	/* Target disk list (mock). */
+	/* Sub-title / source image info, left-aligned. */
+	make_label(card, "Select the target disk for the installation.",
+		   &lv_font_ubuntu_R_14, YARU_FG);
+	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
+		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
+
+	/* Target disk list (mock), full width. */
 	lv_obj_t * disks = lv_obj_create(card);
-	lv_obj_set_size(disks, 420, LV_SIZE_CONTENT);
+	lv_obj_set_size(disks, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(disks, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(disks, 0, 0);
-	lv_obj_set_style_pad_all(disks, 8, 0);
+	lv_obj_set_style_pad_all(disks, 0, 0);
 	lv_obj_set_flex_flow(disks, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(disks, 8, 0);
 
 	for(int i = 0; i < 2; i++) {
 		lv_obj_t * row = make_disk_row(disks, i == 0 ? 'a' : 'b');
+		lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
 		/* Pre-select the first disk so there is always a selection. */
 		if(i == 0) lv_obj_add_state(row, LV_STATE_CHECKED);
 	}
 
-	/* Buttons. */
+	/* Footer: action buttons, right-aligned. */
 	lv_obj_t * btns = make_button_row(card);
 
 	lv_obj_t * install = make_button(btns, "Install…", true);
