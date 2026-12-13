@@ -1,0 +1,8 @@
+build/
+*.o
+*.a
+*.so
+*.img
+initrd.img*
+*.qcow2
+*.log

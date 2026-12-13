@@ -1,0 +1,13 @@
+# Vendored third-party sources (MIT license)
+# Pinned commits — do not bump without re-running the QEMU UI tests.
+
+lv_port_linux  https://github.com/lvgl/lv_port_linux  a0c3027  (2026-12-08)
+lvgl           https://github.com/lvgl/lvgl           e6a0df5  (pin of lv_port_linux @ a0c3027, master post-9.6.0)
+
+# System packages used at build time (Ubuntu 26.04 archive):
+dracut          110-11ubuntu0.1
+yaru-theme-gtk  (palette reference only, not shipped)
+yaru-theme-icon (source SVGs for assets/icons)
+fonts-ubuntu    (Ubuntu-R/M/L.ttf for assets/fonts, UFL-1.0)
+linux-image-generic (kernel for the bootable image)
+grub-efi-amd64-bin   (GRUB EFI binary for the ESP)
