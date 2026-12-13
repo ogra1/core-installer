@@ -9,6 +9,10 @@
 #include "theme_yaru.h"
 #include "assets/icons.h"
 
+/* Wallpaper is generated separately (too large for icons.c); declared
+ * here so regenerating icons.h never clobbers the declaration. */
+extern const lv_image_dsc_t img_wallpaper;
+
 #include <lvgl/indev/lv_indev.h>
 #include <lvgl/core/lv_group.h>
 
@@ -358,13 +362,7 @@ static void build_select(void)
 	cur_group = scr_group[SCREEN_SELECT];
 	scr_select = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_select, YARU_BG, 0);
-	
-	/* Wallpaper background image (covers full screen). */
-	lv_obj_t * bg = lv_image_create(scr_select);
-	lv_image_set_src(bg, &img_wallpaper);
-	lv_obj_set_size(bg, LV_DPX(1280), LV_DPX(720));
-	lv_obj_align(bg, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_style_bg_opa(bg, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_bg_opa(scr_select, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_select);
 
@@ -421,11 +419,11 @@ static void build_confirm(void)
 	cur_group = scr_group[SCREEN_CONFIRM];
 	scr_confirm = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_confirm, YARU_BG, 0);
-	lv_obj_set_style_bg_opa(scr_confirm, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_opa(scr_confirm, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_confirm);
 
-	make_icon(card, &img_object_select_symbolic_32);
+	make_icon(card, &img_dialog_question_symbolic_32);
 	make_label(card, "Overwrite /dev/sda ?", &lv_font_ubuntu_M_20, YARU_FG);
 	make_label(card,
 		   "Samsung SSD 970 EVO, 500 GB\nAll data on it will be lost.",
@@ -449,7 +447,7 @@ static void build_writing(void)
 	cur_group = scr_group[SCREEN_WRITING];
 	scr_writing = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_writing, YARU_BG, 0);
-	lv_obj_set_style_bg_opa(scr_writing, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_opa(scr_writing, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_writing);
 
@@ -487,7 +485,7 @@ static void build_done(void)
 	cur_group = scr_group[SCREEN_DONE];
 	scr_done = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_done, YARU_BG, 0);
-	lv_obj_set_style_bg_opa(scr_done, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_opa(scr_done, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_done);
 
@@ -504,7 +502,7 @@ static void build_error(void)
 	cur_group = scr_group[SCREEN_ERROR];
 	scr_error = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_error, YARU_BG, 0);
-	lv_obj_set_style_bg_opa(scr_error, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_opa(scr_error, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_error);
 
@@ -519,9 +517,25 @@ static void build_error(void)
 
 /*---- Public API ---------------------------------------------------------*/
 
+/* Persistent full-screen wallpaper on the bottom layer, so it shows behind
+ * every screen (screens are transparent). Stretched to the display size. */
+static void create_wallpaper(lv_display_t * disp)
+{
+	lv_obj_t * bg = lv_image_create(lv_layer_bottom());
+	lv_image_set_src(bg, &img_wallpaper);
+	/* COVER keeps the aspect ratio and fills the whole widget area, cropping
+	 * any overflow: full-screen wallpaper at any display resolution. */
+	lv_image_set_align(bg, LV_IMAGE_ALIGN_COVER);
+	lv_obj_set_size(bg, lv_display_get_horizontal_resolution(disp),
+			lv_display_get_vertical_resolution(disp));
+	lv_obj_align(bg, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_style_bg_opa(bg, LV_OPA_TRANSP, 0);
+}
+
 void app_init(lv_display_t * disp)
 {
 	(void)disp;
+	create_wallpaper(disp);
 	create_cursor();
 	create_focus_ring();
 	setup_keyboard();
@@ -530,6 +544,12 @@ void app_init(lv_display_t * disp)
 	build_writing();
 	build_done();
 	build_error();
+
+	/* Focus the first focusable object up front: while nothing is focused the
+	 * keypad indev drops every key (indev_keypad_proc returns early), so arrow
+	 * navigation would be dead on a keyboard-only appliance. */
+	lv_group_focus_next(focus_group);
+
 	lv_screen_load(scr_select);
 }
 

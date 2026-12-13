@@ -129,10 +129,13 @@ int main(void)
 
 	LV_LOG_WARN("entering main loop");
 	const char * dump_path = getenv("CORE_DUMP_PPM");
+	/* Dump frame is configurable so a screen reached only after input can be
+	 * captured: inject the keys, then let the loop reach this frame. */
+	int dump_frame = getenv("CORE_DUMP_FRAME") ? atoi(getenv("CORE_DUMP_FRAME")) : 10;
 	int frames = 0;
 	for(;;) {
 		lv_timer_handler();
-		if(dump_path && ++frames == 10) {
+		if(dump_path && ++frames == dump_frame) {
 			dump_draw_buf_ppm(disp, dump_path);
 			dump_path = NULL; /* dump once */
 		}

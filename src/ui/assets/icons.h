@@ -8,6 +8,9 @@ LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_arrow;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_computer_symbolic_16;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_computer_symbolic_24;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_computer_symbolic_32;
+LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_dialog_question_symbolic_16;
+LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_dialog_question_symbolic_24;
+LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_dialog_question_symbolic_32;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_drive_harddisk_symbolic_16;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_drive_harddisk_symbolic_24;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_drive_harddisk_symbolic_32;
@@ -28,6 +31,3 @@ extern const lv_image_dsc_t * ui_icons[];
 extern const uint32_t ui_icons_count;
 
 #endif /*UI_ICONS_H*/
-
-/* Wallpaper background (generated separately due to size). */
-LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_wallpaper;
