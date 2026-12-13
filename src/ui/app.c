@@ -26,6 +26,7 @@ static lv_obj_t * scr_error;
 /*---- Cursor + keyboard focus group --------------------------------------*/
 
 static lv_obj_t * cursor_obj;   /* mouse pointer object */
+static lv_obj_t * focus_ring;   /* top-layer focus indicator overlay */
 static lv_group_t * focus_group; /* keyboard focus group */
 
 /* Forward declarations */
@@ -144,12 +145,52 @@ static void ev_key_esc(lv_event_t * e)
 	}
 }
 
-/* Raise the focused object above its siblings so the focus outline is never
- * obscured by neighbouring widgets (which would otherwise be drawn on top). */
+/* Position the top-layer focus ring over the given object. The ring lives on
+ * lv_layer_top() so it is always drawn above every widget (no clipping or
+ * z-order issues with neighbouring buttons). */
+static void focus_ring_show(lv_obj_t * obj)
+{
+	if(focus_ring == NULL || obj == NULL) return;
+
+	/* lv_obj_get_coords returns screen-absolute coordinates, and the ring
+	 * lives on lv_layer_top() which shares the screen coordinate space. */
+	lv_area_t c;
+	lv_obj_get_coords(obj, &c);
+
+	const int32_t pad = 3; /* ring sits a few px outside the widget */
+	lv_obj_set_size(focus_ring,
+			(c.x2 - c.x1 + 1) + pad * 2,
+			(c.y2 - c.y1 + 1) + pad * 2);
+	lv_obj_set_pos(focus_ring, c.x1 - pad, c.y1 - pad);
+	lv_obj_set_hidden(focus_ring, false);
+	/* Only show the ring when the focused object belongs to the active
+	 * screen. (The M2 mockup shares one focus group across all screens, so
+	 * focus can land on widgets of inactive screens; their coordinates are
+	 * meaningless on the active screen.) */
+	lv_obj_t * act = lv_screen_active();
+	lv_obj_t * q = obj;
+	bool on_active = false;
+	while(q != NULL) {
+		if(q == act) { on_active = true; break; }
+		q = lv_obj_get_parent(q);
+	}
+	if(!on_active) {
+		lv_obj_set_hidden(focus_ring, true);
+		return;
+	}
+}
+
+static void focus_ring_hide(void)
+{
+	if(focus_ring) lv_obj_set_hidden(focus_ring, true);
+}
+
+/* On focus: raise the object and show the ring over it. */
 static void ev_focus_raise(lv_event_t * e)
 {
 	lv_obj_t * obj = lv_event_get_target(e);
 	lv_obj_move_foreground(obj);
+	focus_ring_show(obj);
 }
 
 
@@ -164,6 +205,19 @@ static void create_cursor(void)
     lv_image_set_src(cursor_obj, &img_arrow);
     lv_obj_set_style_bg_opa(cursor_obj, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(cursor_obj, 0, 0);
+}
+
+static void create_focus_ring(void)
+{
+    /* A rounded rectangle on the top layer, drawn above all widgets. Hidden
+     * until an object gains focus. */
+    focus_ring = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(focus_ring);
+    lv_obj_set_style_bg_opa(focus_ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(focus_ring, YARU_ACCENT, 0);
+    lv_obj_set_style_border_width(focus_ring, 2, 0);
+    lv_obj_set_style_radius(focus_ring, 8, 0);
+    lv_obj_set_hidden(focus_ring, true);
 }
 
 static void setup_keyboard(void)
@@ -372,6 +426,7 @@ void app_init(lv_display_t * disp)
 {
 	(void)disp;
 	create_cursor();
+	create_focus_ring();
 	setup_keyboard();
 	build_select();
 	build_confirm();
@@ -411,6 +466,7 @@ void app_goto(app_screen_t screen)
 	case SCREEN_ERROR:   target = scr_error;   break;
 	}
 	if(target) {
+		focus_ring_hide();
 		lv_screen_load_anim(target, LV_SCREEN_LOAD_ANIM_MOVE_LEFT,
 				    200, 0, false);
 	}

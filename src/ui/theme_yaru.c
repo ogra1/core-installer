@@ -19,7 +19,6 @@ static lv_style_t style_btn;        /* default button */
 static lv_style_t style_btn_primary;/* accent-filled button */
 static lv_style_t style_btn_destructive;
 static lv_style_t style_label;      /* default text */
-static lv_style_t style_focus;      /* keyboard focus outline */
 static lv_style_t style_btn_hover;  /* button hover (pointer over) */
 
 static bool styles_inited = false;
@@ -81,15 +80,6 @@ static void styles_init(void)
 	lv_style_set_text_color(&style_label, YARU_FG);
 	lv_style_set_text_font(&style_label, &lv_font_ubuntu_R_16);
 
-	/* Keyboard focus: bold outline so the selected item is unmistakable.
-	 * Uses the light fg colour (reads on both dark bg and accent buttons)
-	 * with a generous width. */
-	lv_style_init(&style_focus);
-	lv_style_set_outline_color(&style_focus, YARU_FG);
-	lv_style_set_outline_width(&style_focus, 3);
-	lv_style_set_outline_pad(&style_focus, 2);
-	lv_style_set_outline_opa(&style_focus, LV_OPA_COVER);
-
 	/* Button hover (pointer over): lighten the bg slightly. */
 	lv_style_init(&style_btn_hover);
 	lv_style_set_bg_color(&style_btn_hover, lv_color_lighten(YARU_HOVER, 30));
@@ -112,7 +102,8 @@ static void yaru_apply_cb(lv_theme_t * theme, lv_obj_t * obj)
 	if(lv_obj_check_type(obj, &lv_button_class)) {
 		lv_obj_add_style(obj, &style_btn, 0);
 		lv_obj_add_style(obj, &style_btn_hover, LV_STATE_HOVERED);
-		lv_obj_add_style(obj, &style_focus, LV_STATE_FOCUSED | LV_STATE_FOCUS_KEY);
+		/* Focus is indicated by the top-layer ring overlay (app.c), not an
+		 * outline style, so it is always drawn above neighbouring widgets. */
 	}
 
 	if(lv_obj_check_type(obj, &lv_label_class)) {
