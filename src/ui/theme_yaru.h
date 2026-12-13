@@ -19,6 +19,7 @@
 #define YARU_ACCENT        lv_color_hex(0xe95420)  /* selected/primary */
 #define YARU_ACCENT_FG     lv_color_hex(0xffffff)
 #define YARU_DESTRUCTIVE   lv_color_hex(0xc7162b)
+#define YARU_SUCCESS       lv_color_hex(0x15c931)  /* Yaru success green */
 #define YARU_WARNING       lv_color_hex(0xf99b11)
 #define YARU_BORDER        lv_color_hex(0x181818)
 #define YARU_BORDER_LIGHT  lv_color_hex(0x3d3d3d)

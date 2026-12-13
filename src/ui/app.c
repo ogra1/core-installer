@@ -13,6 +13,7 @@
  * here so regenerating icons.h never clobbers the declaration. */
 extern const lv_image_dsc_t img_wallpaper;
 extern const lv_image_dsc_t img_arrow_shadow;
+extern const lv_image_dsc_t img_ubuntu_logo_64;
 
 #include <lvgl/indev/lv_indev.h>
 #include <lvgl/core/lv_group.h>
@@ -371,7 +372,15 @@ static void build_select(void)
 	lv_obj_t * card = make_card(scr_select);
 	card_objs[SCREEN_SELECT] = card;
 
-	/* Header: icon + title, left-aligned (Yaru dialog style). */
+	/* Ubuntu logo: replaces the old computer icon, flush at the card's top edge
+	 * (no top padding). The card has pad_top=28; a negative translate_y cancels it
+	 * so the logo's top touches the card edge, per the Ubuntu style guidelines.
+	 * Scaled to 32px wide - the same width the terminal icon had. */
+	lv_obj_t * logo = make_icon(card, &img_ubuntu_logo_64);
+	lv_obj_set_size(logo, 32, 32);
+	lv_obj_set_style_translate_y(logo, -28, 0);
+
+	/* Header: title, left-aligned (Yaru dialog style). */
 	lv_obj_t * header = lv_obj_create(card);
 	lv_obj_set_size(header, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
@@ -381,7 +390,6 @@ static void build_select(void)
 	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START,
 			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_column(header, 12, 0);
-	make_icon(header, &img_computer_symbolic_32);
 	make_label(header, "Install Ubuntu Core", &lv_font_ubuntu_M_24, YARU_FG);
 
 	/* Separator below the header. */
@@ -393,14 +401,18 @@ static void build_select(void)
 	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
-	/* Target disk list (mock), full width. */
+	/* Target disk list (mock), full width, vertically scrollable so systems
+	 * with many disks can pick from all of them. The list caps its height; when
+	 * the content exceeds it, a scrollbar appears (LV_SCROLLBAR_MODE_AUTO). */
 	lv_obj_t * disks = lv_obj_create(card);
-	lv_obj_set_size(disks, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_size(disks, LV_PCT(100), LV_DPX(220));
 	lv_obj_set_style_bg_opa(disks, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(disks, 0, 0);
 	lv_obj_set_style_pad_all(disks, 0, 0);
 	lv_obj_set_flex_flow(disks, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(disks, 8, 0);
+	lv_obj_set_scroll_dir(disks, LV_DIR_VER);
+	lv_obj_set_scrollbar_mode(disks, LV_SCROLLBAR_MODE_AUTO);
 
 	for(int i = 0; i < 2; i++) {
 		lv_obj_t * row = make_disk_row(disks, i == 0 ? 'a' : 'b');
@@ -497,7 +509,10 @@ static void build_done(void)
 	lv_obj_t * card = make_card(scr_done);
 	card_objs[SCREEN_DONE] = card;
 
-	make_icon(card, &img_object_select_symbolic_32);
+	lv_obj_t * check = make_icon(card, &img_object_select_symbolic_32);
+	/* Recolor the check mark to Yaru success green (the source SVG is grey). */
+	lv_obj_set_style_image_recolor(check, YARU_SUCCESS, 0);
+	lv_obj_set_style_image_recolor_opa(check, LV_OPA_COVER, 0);
 	make_label(card, "Ubuntu Core installed successfully",
 		   &lv_font_ubuntu_M_20, YARU_FG);
 
@@ -517,8 +532,10 @@ static void build_error(void)
 
 	make_icon(card, &img_edit_clear_symbolic_32);
 	make_label(card, "Installation failed", &lv_font_ubuntu_M_20, YARU_FG);
+	/* Destructive red (#c7162b) is too dark on the dark card; Yaru's warning
+	 * orange (#f99b11) reads clearly while still signalling a problem. */
 	make_label(card, "write error at sector 1048576: Input/output error",
-		   &lv_font_ubuntu_R_14, YARU_DESTRUCTIVE);
+		   &lv_font_ubuntu_R_14, YARU_WARNING);
 
 	lv_obj_t * restart = make_button(card, "Restart", false);
 	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
