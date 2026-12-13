@@ -17,6 +17,7 @@ extern const lv_image_dsc_t img_ubuntu_logo;
 
 #include <lvgl/indev/lv_indev.h>
 #include <lvgl/core/lv_group.h>
+#include <linux/input.h>  /* KEY_SPACE, for Space-activates-like-Enter */
 
 #include <stdio.h>
 #include <string.h>
@@ -308,6 +309,16 @@ static void ev_key_esc(lv_event_t * e)
 	}
 	else if(key == LV_KEY_DOWN || key == LV_KEY_RIGHT) {
 		lv_group_focus_next(focus_group);
+	}
+	/* Space activates the focused item, just like Enter. The evdev driver maps
+	 * unmapped keys to (linux keycode + 0xFFFF), so Space arrives as
+	 * KEY_SPACE + 0xFFFF. LVGL only auto-clicks on LV_KEY_ENTER, so we send the
+	 * click to the focused object ourselves. */
+	else if(key == (KEY_SPACE + 0xFFFF)) {
+		lv_obj_t * focused = lv_group_get_focused(focus_group);
+		if(focused != NULL) {
+			lv_obj_send_event(focused, LV_EVENT_CLICKED, NULL);
+		}
 	}
 }
 
