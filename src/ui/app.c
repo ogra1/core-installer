@@ -27,7 +27,9 @@ static lv_obj_t * scr_error;
 
 static lv_obj_t * cursor_obj;   /* mouse pointer object */
 static lv_obj_t * focus_ring;   /* top-layer focus indicator overlay */
-static lv_group_t * focus_group; /* keyboard focus group */
+static lv_group_t * focus_group;   /* keyboard group of the ACTIVE screen */
+static lv_group_t * scr_group[5];  /* one focus group per screen */
+static lv_group_t * cur_group;     /* group that add_focusable() targets */
 
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
@@ -156,6 +158,8 @@ static lv_obj_t * make_button_row(lv_obj_t * parent)
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END,
 			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	/* "Air" between the buttons (Yaru uses a small gap). */
+	lv_obj_set_style_pad_column(row, 8, 0);
 	return row;
 }
 
@@ -287,7 +291,11 @@ static void create_focus_ring(void)
 
 static void setup_keyboard(void)
 {
-    focus_group = lv_group_create();
+    for(int i = 0; i < 5; i++) {
+        scr_group[i] = lv_group_create();
+    }
+    focus_group = scr_group[SCREEN_SELECT];
+    cur_group = focus_group;
     lv_group_set_default(focus_group);
 }
 
@@ -297,8 +305,8 @@ static void setup_keyboard(void)
  * the theme on LV_STATE_FOCUS_KEY. */
 static void add_focusable(lv_obj_t * obj)
 {
-    lv_group_add_obj(focus_group, obj);
-    /* Raise above siblings when focused so the outline isn't obscured. */
+    /* Add to the group of the screen currently being built (cur_group). */
+    if(cur_group) lv_group_add_obj(cur_group, obj);
     lv_obj_add_event_cb(obj, ev_focus_raise, LV_EVENT_FOCUSED, NULL);
 }
 
@@ -315,6 +323,7 @@ void app_show_cursor(void)
 
 static void build_select(void)
 {
+	cur_group = scr_group[SCREEN_SELECT];
 	scr_select = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_select, YARU_BG, 0);
 	lv_obj_set_style_bg_opa(scr_select, LV_OPA_COVER, 0);
@@ -363,6 +372,7 @@ static void build_select(void)
 
 static void build_confirm(void)
 {
+	cur_group = scr_group[SCREEN_CONFIRM];
 	scr_confirm = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_confirm, YARU_BG, 0);
 	lv_obj_set_style_bg_opa(scr_confirm, LV_OPA_COVER, 0);
@@ -390,6 +400,7 @@ static void build_confirm(void)
 
 static void build_writing(void)
 {
+	cur_group = scr_group[SCREEN_WRITING];
 	scr_writing = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_writing, YARU_BG, 0);
 	lv_obj_set_style_bg_opa(scr_writing, LV_OPA_COVER, 0);
@@ -425,6 +436,7 @@ static void build_writing(void)
 
 static void build_done(void)
 {
+	cur_group = scr_group[SCREEN_DONE];
 	scr_done = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_done, YARU_BG, 0);
 	lv_obj_set_style_bg_opa(scr_done, LV_OPA_COVER, 0);
@@ -441,6 +453,7 @@ static void build_done(void)
 
 static void build_error(void)
 {
+	cur_group = scr_group[SCREEN_ERROR];
 	scr_error = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_error, YARU_BG, 0);
 	lv_obj_set_style_bg_opa(scr_error, LV_OPA_COVER, 0);
@@ -501,9 +514,21 @@ void app_goto(app_screen_t screen)
 	case SCREEN_DONE:    target = scr_done;    break;
 	case SCREEN_ERROR:   target = scr_error;   break;
 	}
-	if(target) {
-		focus_ring_hide();
-		lv_screen_load_anim(target, LV_SCREEN_LOAD_ANIM_MOVE_LEFT,
-				    200, 0, false);
+	if(target == NULL) return;
+
+	focus_ring_hide();
+
+	/* Switch the keyboard focus to this screen's group and re-link every
+	 * keypad indev to it, so tabbing only cycles this screen's controls. */
+	focus_group = scr_group[screen];
+	lv_group_set_default(focus_group);
+	lv_indev_t * indev = NULL;
+	while((indev = lv_indev_get_next(indev)) != NULL) {
+		if(lv_indev_get_type(indev) == LV_INDEV_TYPE_KEYPAD) {
+			lv_indev_set_group(indev, focus_group);
+		}
 	}
+
+	lv_screen_load_anim(target, LV_SCREEN_LOAD_ANIM_MOVE_LEFT,
+			    200, 0, false);
 }
