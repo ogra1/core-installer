@@ -31,6 +31,7 @@ static lv_group_t * focus_group; /* keyboard focus group */
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
 static void ev_key_esc(lv_event_t * e);
+static void ev_focus_raise(lv_event_t * e);
 
 /*---- Helpers ------------------------------------------------------------*/
 
@@ -143,6 +144,14 @@ static void ev_key_esc(lv_event_t * e)
 	}
 }
 
+/* Raise the focused object above its siblings so the focus outline is never
+ * obscured by neighbouring widgets (which would otherwise be drawn on top). */
+static void ev_focus_raise(lv_event_t * e)
+{
+	lv_obj_t * obj = lv_event_get_target(e);
+	lv_obj_move_foreground(obj);
+}
+
 
 /*---- Cursor + keyboard setup --------------------------------------------*/
 
@@ -170,6 +179,8 @@ static void setup_keyboard(void)
 static void add_focusable(lv_obj_t * obj)
 {
     lv_group_add_obj(focus_group, obj);
+    /* Raise above siblings when focused so the outline isn't obscured. */
+    lv_obj_add_event_cb(obj, ev_focus_raise, LV_EVENT_FOCUSED, NULL);
 }
 
 
