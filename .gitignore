@@ -6,3 +6,4 @@ build/
 initrd.img*
 *.qcow2
 *.log
+third_party/lv_port_linux/
