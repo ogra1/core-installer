@@ -53,6 +53,7 @@ add_subdirectory(third_party/lv_port_linux/lvgl EXCLUDE_FROM_ALL)
 #---- core-installer app --------------------------------------------------
 add_executable(core-installer
     src/main.c
+    src/disks.c
     src/ui/app.c
     src/ui/theme_yaru.c
     src/ui/assets/icons.c

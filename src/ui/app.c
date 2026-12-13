@@ -8,6 +8,7 @@
 #include "app.h"
 #include "theme_yaru.h"
 #include "assets/icons.h"
+#include "disks.h"
 
 /* Wallpaper is generated separately (too large for icons.c); declared
  * here so regenerating icons.h never clobbers the declaration. */
@@ -44,11 +45,17 @@ static lv_group_t * focus_group;   /* keyboard group of the ACTIVE screen */
 static lv_group_t * scr_group[5];  /* one focus group per screen */
 static lv_group_t * cur_group;     /* group that add_focusable() targets */
 
+/*---- M3: real disk enumeration state ---------------------------------- */
+static core_disk_t g_disks[CORE_MAX_DISKS]; /* enumerated target disks */
+static int g_disk_count = 0;              /* number of valid entries above */
+static int g_selected_disk = 0;           /* index into g_disks (SELECT) */
+static int g_confirm_disk = 0;            /* index chosen on CONFIRM */
+
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
 static void ev_key_esc(lv_event_t * e);
 static void ev_focus_raise(lv_event_t * e);
-static lv_obj_t * make_disk_row(lv_obj_t * parent, char letter);
+static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk);
 static lv_obj_t * make_button_row(lv_obj_t * parent);
 static lv_obj_t * make_separator(lv_obj_t * parent);
 static lv_obj_t * make_icon(lv_obj_t * parent, const lv_image_dsc_t * img);
@@ -204,11 +211,19 @@ static void ev_disk_row_clicked(lv_event_t * e)
 			lv_obj_remove_state(sib, LV_STATE_CHECKED);
 		}
 	}
+	/* Remember which disk is selected (child index == g_disks index, since
+	 * build_select adds exactly one row per disk, in order). */
+	for(uint32_t i = 0; i < cnt; i++) {
+		if(lv_obj_get_child(parent, i) == row) {
+			g_selected_disk = (int)i;
+			break;
+		}
+	}
 }
 
 /* A selectable target-disk row: icon + description, click-to-select, and
  * keyboard-focusable so the focus ring can land on it. */
-static lv_obj_t * make_disk_row(lv_obj_t * parent, char letter)
+static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk)
 {
 	lv_obj_t * row = lv_obj_create(parent);
 	lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -225,9 +240,20 @@ static lv_obj_t * make_disk_row(lv_obj_t * parent, char letter)
 	lv_obj_set_clickable(row, true);
 
 	make_icon(row, &img_drive_harddisk_symbolic_24);
-	char buf[128];
-	snprintf(buf, sizeof(buf), "  /dev/sd%c  ·  Samsung SSD 970 EVO  ·  500 GB", letter);
-	make_label(row, buf, &lv_font_ubuntu_R_14, YARU_FG);
+	char sizebuf[32];
+	core_fmt_size(disk->bytes, sizebuf, sizeof(sizebuf));
+	char buf[256];
+	if(disk->model[0] != '\0') {
+		snprintf(buf, sizeof(buf), "  %s  ·  %s  ·  %s",
+			 disk->path, disk->model, sizebuf);
+	} else {
+		snprintf(buf, sizeof(buf), "  %s  ·  %s", disk->path, sizebuf);
+	}
+	lv_obj_t * label = make_label(row, buf, &lv_font_ubuntu_R_14, YARU_FG);
+	/* Long model names must not push the row wider than the list. */
+	lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+	lv_obj_set_width(label, LV_PCT(100));
+	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
 
 	lv_obj_add_event_cb(row, ev_disk_row_clicked, LV_EVENT_CLICKED, NULL);
 	add_focusable(row);
@@ -456,9 +482,10 @@ static void build_select(void)
 	make_label(content, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
-	/* Target disk list (mock), full width, vertically scrollable so systems
-	 * with many disks can pick from all of them. The list caps its height; when
-	 * the content exceeds it, a scrollbar appears (LV_SCROLLBAR_MODE_AUTO). */
+	/* Target disk list, full width, vertically scrollable so systems with
+	 * many disks can pick from all of them. The list caps its height; when the
+	 * content exceeds it, a scrollbar appears (LV_SCROLLBAR_MODE_AUTO).
+	 * M3: rows are built from real sysfs enumeration (core_disks_enumerate). */
 	lv_obj_t * disks = lv_obj_create(content);
 	lv_obj_set_size(disks, LV_PCT(100), LV_DPX(220));
 	lv_obj_set_style_bg_opa(disks, LV_OPA_TRANSP, 0);
@@ -469,11 +496,19 @@ static void build_select(void)
 	lv_obj_set_scroll_dir(disks, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(disks, LV_SCROLLBAR_MODE_AUTO);
 
-	for(int i = 0; i < 2; i++) {
-		lv_obj_t * row = make_disk_row(disks, i == 0 ? 'a' : 'b');
-		lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-		/* Pre-select the first disk so there is always a selection. */
-		if(i == 0) lv_obj_add_state(row, LV_STATE_CHECKED);
+	g_disk_count = core_disks_enumerate(g_disks, CORE_MAX_DISKS);
+	g_selected_disk = 0;
+	if(g_disk_count > 0) {
+		for(int i = 0; i < g_disk_count; i++) {
+			lv_obj_t * row = make_disk_row(disks, &g_disks[i]);
+			lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+			/* Pre-select the first disk so there is always a selection. */
+			if(i == 0) lv_obj_add_state(row, LV_STATE_CHECKED);
+		}
+	} else {
+		/* No install targets (e.g. only the boot disk present). */
+		make_label(disks, "No installable disks found.",
+			   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 	}
 
 	/* Footer: action buttons, right-aligned. */
@@ -494,7 +529,18 @@ static void build_confirm(void)
 	lv_obj_t * card = make_card(scr_confirm);
 	card_objs[SCREEN_CONFIRM] = card;
 
-	lv_obj_t * content = make_dialog_header(card, "Overwrite /dev/sda ?");
+	/* M3: confirm the disk actually selected on the SELECT screen. */
+	g_confirm_disk = g_selected_disk;
+	if(g_confirm_disk < 0 || g_confirm_disk >= g_disk_count) g_confirm_disk = 0;
+	const core_disk_t * disk = (g_disk_count > 0) ? &g_disks[g_confirm_disk] : NULL;
+	char title[96];
+	if(disk != NULL) {
+		snprintf(title, sizeof(title), "Overwrite %s ?", disk->path);
+	} else {
+		snprintf(title, sizeof(title), "Overwrite disk ?");
+	}
+
+	lv_obj_t * content = make_dialog_header(card, title);
 
 	/* Content: status icon + details. */
 	lv_obj_t * body = lv_obj_create(content);
@@ -514,8 +560,17 @@ static void build_confirm(void)
 	lv_obj_set_style_pad_all(col, 0, 0);
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(col, 6, 0);
-	make_label(col, "Samsung SSD 970 EVO, 500 GB",
-		   &lv_font_ubuntu_R_14, YARU_FG);
+	if(disk != NULL) {
+		char sizebuf[32];
+		core_fmt_size(disk->bytes, sizebuf, sizeof(sizebuf));
+		char detail[128];
+		if(disk->model[0] != '\0') {
+			snprintf(detail, sizeof(detail), "%s, %s", disk->model, sizebuf);
+		} else {
+			snprintf(detail, sizeof(detail), "%s", sizebuf);
+		}
+		make_label(col, detail, &lv_font_ubuntu_R_14, YARU_FG);
+	}
 	/* Data loss must be impossible to miss: warning colour, same as the error
 	 * dialog's text. */
 	make_label(col, "All data on it will be lost.",
