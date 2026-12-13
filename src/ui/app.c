@@ -33,6 +33,7 @@ static int32_t card_center_x[5];  /* cached centered x per card */
 static int32_t card_center_y[5];  /* cached centered y per card */
 static lv_obj_t * wallpaper_obj;  /* full-screen wallpaper (bottom layer) */
 static int active_screen = SCREEN_SELECT;
+static lv_obj_t * cancel_btns[5];  /* per-screen Cancel button (ESC activates it) */
 
 /*---- Cursor + keyboard focus group --------------------------------------*/
 
@@ -178,7 +179,6 @@ static lv_obj_t * make_button(lv_obj_t * parent, const char * text, bool primary
 	lv_obj_set_style_radius(b, 6, 0);
 	lv_obj_set_style_pad_all(b, 10, 0);
 	add_focusable(b);
-	lv_obj_add_event_cb(b, ev_key_esc, LV_EVENT_KEY, NULL);
 	return b;
 }
 
@@ -289,21 +289,25 @@ static void ev_key_esc(lv_event_t * e)
 	(void)e;
 	uint32_t key = lv_event_get_key(e);
 	if(key == LV_KEY_ESC) {
-		/* Determine current screen and go back */
-		lv_obj_t * active = lv_screen_active();
-		if(active == scr_confirm || active == scr_writing) {
-			app_goto(SCREEN_SELECT);
-		} else if(active == scr_done || active == scr_error) {
+		/* ESC activates the Cancel button when the current screen has one
+		 * (a real click, so its handler + visual states run). On screens
+		 * without a Cancel button, fall back to going back to SELECT. */
+		if(cancel_btns[active_screen] != NULL) {
+			lv_obj_send_event(cancel_btns[active_screen],
+					  LV_EVENT_CLICKED, NULL);
+		} else {
 			app_goto(SCREEN_SELECT);
 		}
 	}
-	
-	/* Arrow keys: navigate focus within the current group. */
+
+	/* Arrow keys: navigate focus within the ACTIVE screen's group (like Tab).
+	 * Use focus_group (kept current by app_goto), not cur_group (only set while
+	 * building screens, stale after a switch). */
 	else if(key == LV_KEY_UP || key == LV_KEY_LEFT) {
-		lv_group_focus_prev(cur_group);
+		lv_group_focus_prev(focus_group);
 	}
 	else if(key == LV_KEY_DOWN || key == LV_KEY_RIGHT) {
-		lv_group_focus_next(cur_group);
+		lv_group_focus_next(focus_group);
 	}
 }
 
@@ -406,6 +410,10 @@ static void add_focusable(lv_obj_t * obj)
     /* Add to the group of the screen currently being built (cur_group). */
     if(cur_group) lv_group_add_obj(cur_group, obj);
     lv_obj_add_event_cb(obj, ev_focus_raise, LV_EVENT_FOCUSED, NULL);
+    /* Key navigation (arrows + ESC) must work on EVERY focusable object, not
+     * just buttons - LVGL sends LV_EVENT_KEY to the focused object, so a disk
+     * row without this handler would swallow arrow keys. */
+    lv_obj_add_event_cb(obj, ev_key_esc, LV_EVENT_KEY, NULL);
 }
 
 
@@ -463,8 +471,6 @@ static void build_select(void)
 	lv_obj_t * install = make_button(btns, "Install…", true);
 	lv_obj_add_event_cb(install, ev_goto_confirm, LV_EVENT_CLICKED, NULL);
 
-	lv_obj_t * quit = make_button(btns, "Quit", false);
-	lv_obj_add_event_cb(quit, ev_goto_select, LV_EVENT_CLICKED, NULL);
 }
 
 static void build_confirm(void)
@@ -510,6 +516,7 @@ static void build_confirm(void)
 
 	lv_obj_t * cancel = make_button(btns, "Cancel", false);
 	lv_obj_add_event_cb(cancel, ev_goto_select, LV_EVENT_CLICKED, NULL);
+	cancel_btns[SCREEN_CONFIRM] = cancel;
 
 	lv_obj_t * go = make_button(btns, "Install", false);
 	lv_obj_set_style_bg_color(go, YARU_DESTRUCTIVE, 0);
@@ -563,6 +570,7 @@ static void build_writing(void)
 
 	lv_obj_t * cancel = make_button(btns, "Cancel", false);
 	lv_obj_add_event_cb(cancel, ev_goto_select, LV_EVENT_CLICKED, NULL);
+	cancel_btns[SCREEN_WRITING] = cancel;
 }
 
 static void build_done(void)
