@@ -52,7 +52,7 @@ static lv_obj_t * make_separator(lv_obj_t * parent);
 static lv_obj_t * make_icon(lv_obj_t * parent, const lv_image_dsc_t * img);
 static lv_obj_t * make_label(lv_obj_t * parent, const char * text,
 			     const lv_font_t * font, lv_color_t color);
-static void make_dialog_header(lv_obj_t * card, const char * title);
+static lv_obj_t * make_dialog_header(lv_obj_t * card, const char * title);
 
 /*---- Helpers ------------------------------------------------------------*/
 
@@ -97,7 +97,15 @@ static lv_obj_t * make_separator(lv_obj_t * parent)
  * consistent: the Ubuntu logo flush at the card's top edge, a left-aligned
  * title header, and a separator below it. Content and the bottom button row
  * are added by the caller after this. */
-static void make_dialog_header(lv_obj_t * card, const char * title)
+/* Indent for the text content: the logo is 32px wide at the card's left edge,
+ * so text starts 32+12=44px in - i.e. a little past the logo's right edge. */
+#define DIALOG_TEXT_INDENT 44
+
+/* Builds the shared dialog chrome and returns an INDENTED content container
+ * that callers fill with their body + button row. The Ubuntu logo stays at the
+ * card's top-left as a corner mark; everything else (title, separator, body,
+ * buttons) is indented so the text lines up just past the logo's right edge. */
+static lv_obj_t * make_dialog_header(lv_obj_t * card, const char * title)
 {
 	/* Ubuntu logo: the FULL original portrait logo (924x1584, ratio 0.583),
 	 * scaled to 32px wide (the old icon's width) -> 32x55, aspect ratio intact.
@@ -109,8 +117,19 @@ static void make_dialog_header(lv_obj_t * card, const char * title)
 	lv_image_set_align(logo, LV_IMAGE_ALIGN_STRETCH);
 	lv_obj_set_style_translate_y(logo, -30, 0);
 
-	/* Header: title, left-aligned. */
-	lv_obj_t * header = lv_obj_create(card);
+	/* Indented content container: title, separator, and (by the caller) the
+	 * body + buttons all start DIALOG_TEXT_INDENT px from the card's left edge. */
+	lv_obj_t * content = lv_obj_create(card);
+	lv_obj_set_size(content, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(content, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(content, 0, 0);
+	lv_obj_set_style_pad_all(content, 0, 0);
+	lv_obj_set_style_pad_left(content, DIALOG_TEXT_INDENT, 0);
+	lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(content, 14, 0);
+
+	/* Header: title, left-aligned (within the indent). */
+	lv_obj_t * header = lv_obj_create(content);
 	lv_obj_set_size(header, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(header, 0, 0);
@@ -122,7 +141,9 @@ static void make_dialog_header(lv_obj_t * card, const char * title)
 	make_label(header, title, &lv_font_ubuntu_M_24, YARU_FG);
 
 	/* Separator below the header. */
-	make_separator(card);
+	make_separator(content);
+
+	return content;
 }
 
 static lv_obj_t * make_label(lv_obj_t * parent, const char * text,
@@ -408,18 +429,18 @@ static void build_select(void)
 	lv_obj_t * card = make_card(scr_select);
 	card_objs[SCREEN_SELECT] = card;
 
-	make_dialog_header(card, "Install Ubuntu Core");
+	lv_obj_t * content = make_dialog_header(card, "Install Ubuntu Core");
 
 	/* Sub-title / source image info, left-aligned. */
-	make_label(card, "Select the target device for the installation.",
+	make_label(content, "Select the target device for the installation.",
 		   &lv_font_ubuntu_R_14, YARU_FG);
-	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
+	make_label(content, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
 	/* Target disk list (mock), full width, vertically scrollable so systems
 	 * with many disks can pick from all of them. The list caps its height; when
 	 * the content exceeds it, a scrollbar appears (LV_SCROLLBAR_MODE_AUTO). */
-	lv_obj_t * disks = lv_obj_create(card);
+	lv_obj_t * disks = lv_obj_create(content);
 	lv_obj_set_size(disks, LV_PCT(100), LV_DPX(220));
 	lv_obj_set_style_bg_opa(disks, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(disks, 0, 0);
@@ -437,7 +458,7 @@ static void build_select(void)
 	}
 
 	/* Footer: action buttons, right-aligned. */
-	lv_obj_t * btns = make_button_row(card);
+	lv_obj_t * btns = make_button_row(content);
 
 	lv_obj_t * install = make_button(btns, "Install…", true);
 	lv_obj_add_event_cb(install, ev_goto_confirm, LV_EVENT_CLICKED, NULL);
@@ -456,10 +477,10 @@ static void build_confirm(void)
 	lv_obj_t * card = make_card(scr_confirm);
 	card_objs[SCREEN_CONFIRM] = card;
 
-	make_dialog_header(card, "Overwrite /dev/sda ?");
+	lv_obj_t * content = make_dialog_header(card, "Overwrite /dev/sda ?");
 
 	/* Content: status icon + details. */
-	lv_obj_t * body = lv_obj_create(card);
+	lv_obj_t * body = lv_obj_create(content);
 	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(body, 0, 0);
@@ -485,7 +506,7 @@ static void build_confirm(void)
 	make_label(col, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
-	lv_obj_t * btns = make_button_row(card);
+	lv_obj_t * btns = make_button_row(content);
 
 	lv_obj_t * cancel = make_button(btns, "Cancel", false);
 	lv_obj_add_event_cb(cancel, ev_goto_select, LV_EVENT_CLICKED, NULL);
@@ -506,30 +527,33 @@ static void build_writing(void)
 	lv_obj_t * card = make_card(scr_writing);
 	card_objs[SCREEN_WRITING] = card;
 
-	make_dialog_header(card, "Writing image");
+	lv_obj_t * content = make_dialog_header(card, "Writing image");
 
-	make_label(card, "ubuntu-core-26classic-amd64.img",
+	make_label(content, "ubuntu-core-26classic-amd64.img",
 		   &lv_font_ubuntu_M_16, YARU_FG);
 
-	lv_obj_t * bar = lv_bar_create(card);
+	lv_obj_t * bar = lv_bar_create(content);
 	lv_obj_set_size(bar, LV_PCT(100), 14);
-	lv_obj_set_style_radius(bar, 7, 0);
+	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_pad_all(bar, 2, 0);
 	lv_bar_set_range(bar, 0, 100);
 	lv_bar_set_value(bar, 42, LV_ANIM_OFF);
 	/* Visible track (lighter than the card) + accent indicator. The indicator
-	 * needs an explicit bg_opa too, else it can render transparent. */
+	 * needs an explicit bg_opa too, else it can render transparent. Round ends
+	 * (Yaru style) on both track and indicator. */
 	lv_obj_set_style_bg_color(bar, YARU_ACCENT, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(bar, YARU_BORDER_LIGHT, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 
-	make_label(card, "42%  ·  512 MB / 1.2 GB  ·  84 MB/s  ·  ETA 0:14",
+	make_label(content, "42%  ·  512 MB / 1.2 GB  ·  84 MB/s  ·  ETA 0:14",
 		   &lv_font_ubuntu_R_14, YARU_FG);
 
 	/* Demo navigation so the whole state machine is clickable in M2;
 	 * the real writer engine (M4) replaces these with actual progress. */
-	lv_obj_t * btns = make_button_row(card);
+	lv_obj_t * btns = make_button_row(content);
 
 	lv_obj_t * done = make_button(btns, "Simulate success", false);
 	lv_obj_add_event_cb(done, ev_goto_done, LV_EVENT_CLICKED, NULL);
@@ -551,10 +575,10 @@ static void build_done(void)
 	lv_obj_t * card = make_card(scr_done);
 	card_objs[SCREEN_DONE] = card;
 
-	make_dialog_header(card, "Installation complete");
+	lv_obj_t * content = make_dialog_header(card, "Installation complete");
 
 	/* Content: green success check + message. */
-	lv_obj_t * body = lv_obj_create(card);
+	lv_obj_t * body = lv_obj_create(content);
 	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(body, 0, 0);
@@ -581,7 +605,7 @@ static void build_done(void)
 	make_label(col, "Remove the install media before restarting.",
 		   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 
-	lv_obj_t * btns = make_button_row(card);
+	lv_obj_t * btns = make_button_row(content);
 	lv_obj_t * restart = make_button(btns, "Restart now", true);
 	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
 }
@@ -596,10 +620,10 @@ static void build_error(void)
 	lv_obj_t * card = make_card(scr_error);
 	card_objs[SCREEN_ERROR] = card;
 
-	make_dialog_header(card, "Installation failed");
+	lv_obj_t * content = make_dialog_header(card, "Installation failed");
 
 	/* Content: error icon + detail. */
-	lv_obj_t * body = lv_obj_create(card);
+	lv_obj_t * body = lv_obj_create(content);
 	lv_obj_set_size(body, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(body, 0, 0);
@@ -614,7 +638,7 @@ static void build_error(void)
 	make_label(body, "write error at sector 1048576: Input/output error",
 		   &lv_font_ubuntu_R_14, YARU_WARNING);
 
-	lv_obj_t * btns = make_button_row(card);
+	lv_obj_t * btns = make_button_row(content);
 	lv_obj_t * restart = make_button(btns, "Restart", false);
 	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
 }
