@@ -56,6 +56,7 @@ add_executable(core-installer
     src/ui/app.c
     src/ui/theme_yaru.c
     src/ui/assets/icons.c
+    src/ui/assets/wallpaper.c
     src/ui/fonts/lv_font_ubuntu_R_12.c
     src/ui/fonts/lv_font_ubuntu_R_14.c
     src/ui/fonts/lv_font_ubuntu_R_16.c

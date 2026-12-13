@@ -219,7 +219,7 @@ static void ev_goto_error(lv_event_t * e)
 static void ev_key_esc(lv_event_t * e)
 {
 	(void)e;
-	uint32_t key = lv_indev_get_key(lv_indev_active());
+	uint32_t key = lv_event_get_key(e);
 	if(key == LV_KEY_ESC) {
 		/* Determine current screen and go back */
 		lv_obj_t * active = lv_screen_active();
@@ -228,6 +228,14 @@ static void ev_key_esc(lv_event_t * e)
 		} else if(active == scr_done || active == scr_error) {
 			app_goto(SCREEN_SELECT);
 		}
+	}
+	
+	/* Arrow keys: navigate focus within the current group. */
+	else if(key == LV_KEY_UP || key == LV_KEY_LEFT) {
+		lv_group_focus_prev(cur_group);
+	}
+	else if(key == LV_KEY_DOWN || key == LV_KEY_RIGHT) {
+		lv_group_focus_next(cur_group);
 	}
 }
 
@@ -293,6 +301,11 @@ static void create_cursor(void)
     lv_image_set_src(cursor_obj, &img_arrow);
     lv_obj_set_style_bg_opa(cursor_obj, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(cursor_obj, 0, 0);
+    lv_obj_set_style_shadow_width(cursor_obj, 2, 0);
+    lv_obj_set_style_shadow_offset_x(cursor_obj, 1, 0);
+    lv_obj_set_style_shadow_offset_y(cursor_obj, 1, 0);
+    lv_obj_set_style_shadow_color(cursor_obj, lv_color_black(), 0);
+    lv_obj_set_style_shadow_opa(cursor_obj, LV_OPA_50, 0);
 }
 
 static void create_focus_ring(void)
@@ -345,7 +358,13 @@ static void build_select(void)
 	cur_group = scr_group[SCREEN_SELECT];
 	scr_select = lv_obj_create(NULL);
 	lv_obj_set_style_bg_color(scr_select, YARU_BG, 0);
-	lv_obj_set_style_bg_opa(scr_select, LV_OPA_COVER, 0);
+	
+	/* Wallpaper background image (covers full screen). */
+	lv_obj_t * bg = lv_image_create(scr_select);
+	lv_image_set_src(bg, &img_wallpaper);
+	lv_obj_set_size(bg, LV_DPX(1280), LV_DPX(720));
+	lv_obj_align(bg, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_style_bg_opa(bg, LV_OPA_TRANSP, 0);
 
 	lv_obj_t * card = make_card(scr_select);
 
@@ -406,7 +425,7 @@ static void build_confirm(void)
 
 	lv_obj_t * card = make_card(scr_confirm);
 
-	make_icon(card, &img_edit_clear_symbolic_32);
+	make_icon(card, &img_object_select_symbolic_32);
 	make_label(card, "Overwrite /dev/sda ?", &lv_font_ubuntu_M_20, YARU_FG);
 	make_label(card,
 		   "Samsung SSD 970 EVO, 500 GB\nAll data on it will be lost.",
@@ -439,6 +458,8 @@ static void build_writing(void)
 
 	lv_obj_t * bar = lv_bar_create(card);
 	lv_obj_set_size(bar, 420, 12);
+	lv_obj_set_style_radius(bar, 6, 0);
+	lv_obj_set_style_pad_all(bar, 2, 0);
 	lv_bar_set_range(bar, 0, 100);
 	lv_bar_set_value(bar, 42, LV_ANIM_OFF);
 	lv_obj_set_style_bg_color(bar, YARU_ACCENT, LV_PART_INDICATOR);
