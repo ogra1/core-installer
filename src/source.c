@@ -209,7 +209,14 @@ bool core_source_discover(core_source_t * out)
 		if(scan_dir(imgdir, out)) return true;
 	}
 
-	/* 3. Mount-scan of stick data partitions. */
+	/* 3. The local /images/ directory. In the appliance the stick's data
+	 *    partition is mounted and /images/ lives on the running root; this
+	 *    also covers running the binary directly on a system that already
+	 *    has /images/ (no mounting needed). */
+	if(scan_dir(IMAGE_DIR, out)) return true;
+
+	/* 4. Mount-scan of stick data partitions (appliance: stick not yet
+	 *    mounted at /). */
 	if(mount_scan(out)) return true;
 
 	return false;
