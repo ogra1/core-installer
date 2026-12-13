@@ -33,13 +33,17 @@ static lv_group_t * focus_group; /* keyboard focus group */
 static void add_focusable(lv_obj_t * obj);
 static void ev_key_esc(lv_event_t * e);
 static void ev_focus_raise(lv_event_t * e);
+static lv_obj_t * make_disk_row(lv_obj_t * parent, char letter);
+static lv_obj_t * make_button_row(lv_obj_t * parent);
 
 /*---- Helpers ------------------------------------------------------------*/
 
 static lv_obj_t * make_card(lv_obj_t * parent)
 {
 	lv_obj_t * card = lv_obj_create(parent);
-	lv_obj_set_size(card, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	/* Fixed width so percentage-width children (e.g. the right-aligned
+	 * button row) resolve unambiguously; height stays content-sized. */
+	lv_obj_set_size(card, 480, LV_SIZE_CONTENT);
 	lv_obj_center(card);
 	lv_obj_set_style_bg_color(card, YARU_BASE, 0);
 	lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
@@ -94,6 +98,65 @@ static lv_obj_t * make_icon(lv_obj_t * parent, const lv_image_dsc_t * img)
 	lv_obj_t * im = lv_image_create(parent);
 	lv_image_set_src(im, img);
 	return im;
+}
+
+/* Clicking a disk row selects it (and deselects the others). */
+static void ev_disk_row_clicked(lv_event_t * e)
+{
+	lv_obj_t * row = lv_event_get_target(e);
+	lv_obj_t * parent = lv_obj_get_parent(row);
+	uint32_t cnt = lv_obj_get_child_count(parent);
+	for(uint32_t i = 0; i < cnt; i++) {
+		lv_obj_t * sib = lv_obj_get_child(parent, i);
+		if(sib == row) {
+			lv_obj_add_state(sib, LV_STATE_CHECKED);
+		} else {
+			lv_obj_remove_state(sib, LV_STATE_CHECKED);
+		}
+	}
+}
+
+/* A selectable target-disk row: icon + description, click-to-select, and
+ * keyboard-focusable so the focus ring can land on it. */
+static lv_obj_t * make_disk_row(lv_obj_t * parent, char letter)
+{
+	lv_obj_t * row = lv_obj_create(parent);
+	lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_color(row, YARU_HOVER, 0);
+	lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+	/* Selected state: lighter, accent-leaning background. */
+	lv_obj_set_style_bg_color(row, lv_color_lighten(YARU_HOVER, 60), LV_STATE_CHECKED);
+	lv_obj_set_style_border_width(row, 0, 0);
+	lv_obj_set_style_radius(row, 6, 0);
+	lv_obj_set_style_pad_all(row, 10, 0);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START,
+			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_clickable(row, true);
+
+	make_icon(row, &img_drive_harddisk_symbolic_24);
+	char buf[128];
+	snprintf(buf, sizeof(buf), "  /dev/sd%c  ·  Samsung SSD 970 EVO  ·  500 GB", letter);
+	make_label(row, buf, &lv_font_ubuntu_R_14, YARU_FG);
+
+	lv_obj_add_event_cb(row, ev_disk_row_clicked, LV_EVENT_CLICKED, NULL);
+	add_focusable(row);
+	return row;
+}
+
+/* A full-width horizontal row for action buttons, right-aligned per the
+ * Yaru/GNOME dialog convention (primary action at the right edge). */
+static lv_obj_t * make_button_row(lv_obj_t * parent)
+{
+	lv_obj_t * row = lv_obj_create(parent);
+	lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(row, 0, 0);
+	lv_obj_set_style_pad_all(row, 0, 0);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END,
+			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	return row;
 }
 
 /*---- Event handlers -----------------------------------------------------*/
@@ -189,7 +252,9 @@ static void focus_ring_hide(void)
 static void ev_focus_raise(lv_event_t * e)
 {
 	lv_obj_t * obj = lv_event_get_target(e);
-	lv_obj_move_foreground(obj);
+	/* NOTE: do NOT lv_obj_move_foreground() here — in a flex layout the child
+	 * order is the visual order, so reordering on focus makes the widget jump.
+	 * The focus ring lives on lv_layer_top() and is always on top anyway. */
 	focus_ring_show(obj);
 }
 
@@ -281,32 +346,13 @@ static void build_select(void)
 	lv_obj_set_flex_flow(disks, LV_FLEX_FLOW_COLUMN);
 
 	for(int i = 0; i < 2; i++) {
-		lv_obj_t * row = lv_obj_create(disks);
-		lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-		lv_obj_set_style_bg_color(row, YARU_HOVER, 0);
-		lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
-		lv_obj_set_style_radius(row, 6, 0);
-		lv_obj_set_style_pad_all(row, 10, 0);
-		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START,
-				      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-		make_icon(row, &img_drive_harddisk_symbolic_24);
-		char buf[128];
-		snprintf(buf, sizeof(buf), "  /dev/sd%c  ·  Samsung SSD 970 EVO  ·  500 GB",
-			 i == 0 ? 'a' : 'b');
-		make_label(row, buf, &lv_font_ubuntu_R_14, YARU_FG);
+		lv_obj_t * row = make_disk_row(disks, i == 0 ? 'a' : 'b');
+		/* Pre-select the first disk so there is always a selection. */
+		if(i == 0) lv_obj_add_state(row, LV_STATE_CHECKED);
 	}
 
 	/* Buttons. */
-	lv_obj_t * btns = lv_obj_create(card);
-	lv_obj_set_size(btns, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(btns, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(btns, 0, 0);
-	lv_obj_set_style_pad_all(btns, 0, 0);
-	lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(btns, LV_FLEX_ALIGN_CENTER,
-			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_t * btns = make_button_row(card);
 
 	lv_obj_t * install = make_button(btns, "Install…", true);
 	lv_obj_add_event_cb(install, ev_goto_confirm, LV_EVENT_CLICKED, NULL);
@@ -331,12 +377,7 @@ static void build_confirm(void)
 	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
 		   &lv_font_ubuntu_R_12, YARU_FG);
 
-	lv_obj_t * btns = lv_obj_create(card);
-	lv_obj_set_size(btns, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(btns, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(btns, 0, 0);
-	lv_obj_set_style_pad_all(btns, 0, 0);
-	lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
+	lv_obj_t * btns = make_button_row(card);
 
 	lv_obj_t * cancel = make_button(btns, "Cancel", false);
 	lv_obj_add_event_cb(cancel, ev_goto_select, LV_EVENT_CLICKED, NULL);
@@ -370,12 +411,7 @@ static void build_writing(void)
 
 	/* Demo navigation so the whole state machine is clickable in M2;
 	 * the real writer engine (M4) replaces these with actual progress. */
-	lv_obj_t * btns = lv_obj_create(card);
-	lv_obj_set_size(btns, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(btns, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(btns, 0, 0);
-	lv_obj_set_style_pad_all(btns, 0, 0);
-	lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
+	lv_obj_t * btns = make_button_row(card);
 
 	lv_obj_t * done = make_button(btns, "Simulate success", false);
 	lv_obj_add_event_cb(done, ev_goto_done, LV_EVENT_CLICKED, NULL);
