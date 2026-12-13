@@ -411,7 +411,7 @@ static void build_select(void)
 	make_dialog_header(card, "Install Ubuntu Core");
 
 	/* Sub-title / source image info, left-aligned. */
-	make_label(card, "Select the target disk for the installation.",
+	make_label(card, "Select the target device for the installation.",
 		   &lv_font_ubuntu_R_14, YARU_FG);
 	make_label(card, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
@@ -476,9 +476,12 @@ static void build_confirm(void)
 	lv_obj_set_style_pad_all(col, 0, 0);
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(col, 6, 0);
-	make_label(col,
-		   "Samsung SSD 970 EVO, 500 GB\nAll data on it will be lost.",
+	make_label(col, "Samsung SSD 970 EVO, 500 GB",
 		   &lv_font_ubuntu_R_14, YARU_FG);
+	/* Data loss must be impossible to miss: warning colour, same as the error
+	 * dialog's text. */
+	make_label(col, "All data on it will be lost.",
+		   &lv_font_ubuntu_R_14, YARU_WARNING);
 	make_label(col, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
@@ -509,13 +512,17 @@ static void build_writing(void)
 		   &lv_font_ubuntu_M_16, YARU_FG);
 
 	lv_obj_t * bar = lv_bar_create(card);
-	lv_obj_set_size(bar, 420, 12);
-	lv_obj_set_style_radius(bar, 6, 0);
+	lv_obj_set_size(bar, LV_PCT(100), 14);
+	lv_obj_set_style_radius(bar, 7, 0);
 	lv_obj_set_style_pad_all(bar, 2, 0);
 	lv_bar_set_range(bar, 0, 100);
 	lv_bar_set_value(bar, 42, LV_ANIM_OFF);
+	/* Visible track (lighter than the card) + accent indicator. The indicator
+	 * needs an explicit bg_opa too, else it can render transparent. */
 	lv_obj_set_style_bg_color(bar, YARU_ACCENT, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(bar, YARU_BASE, LV_PART_MAIN);
+	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(bar, YARU_BORDER_LIGHT, LV_PART_MAIN);
+	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
 
 	make_label(card, "42%  ·  512 MB / 1.2 GB  ·  84 MB/s  ·  ETA 0:14",
 		   &lv_font_ubuntu_R_14, YARU_FG);
@@ -560,8 +567,19 @@ static void build_done(void)
 	/* Recolor the check mark to Yaru success green (the source SVG is grey). */
 	lv_obj_set_style_image_recolor(check, YARU_SUCCESS, 0);
 	lv_obj_set_style_image_recolor_opa(check, LV_OPA_COVER, 0);
-	make_label(body, "Ubuntu Core installed successfully",
+	lv_obj_t * col = lv_obj_create(body);
+	lv_obj_set_size(col, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(col, 0, 0);
+	lv_obj_set_style_pad_all(col, 0, 0);
+	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(col, 6, 0);
+	make_label(col, "Ubuntu Core installed successfully",
 		   &lv_font_ubuntu_R_14, YARU_FG);
+	/* Remind the user to remove the install media, otherwise the next boot
+	 * loads the installer again instead of the fresh system. */
+	make_label(col, "Remove the install media before restarting.",
+		   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 
 	lv_obj_t * btns = make_button_row(card);
 	lv_obj_t * restart = make_button(btns, "Restart now", true);
@@ -590,7 +608,7 @@ static void build_error(void)
 	lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START,
 			      LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 	lv_obj_set_style_pad_column(body, 14, 0);
-	make_icon(body, &img_edit_clear_symbolic_32);
+	make_icon(body, &img_dialog_error_symbolic_32);
 	/* Destructive red (#c7162b) is too dark on the dark card; Yaru's warning
 	 * orange (#f99b11) reads clearly while still signalling a problem. */
 	make_label(body, "write error at sector 1048576: Input/output error",
