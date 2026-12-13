@@ -9,6 +9,7 @@
 #include "theme_yaru.h"
 #include "assets/icons.h"
 #include "disks.h"
+#include "source.h"
 
 /* Wallpaper is generated separately (too large for icons.c); declared
  * here so regenerating icons.h never clobbers the declaration. */
@@ -22,6 +23,26 @@ extern const lv_image_dsc_t img_ubuntu_logo;
 
 #include <stdio.h>
 #include <string.h>
+
+/*---- Decision A: source-image discovery state -------------------------- */
+static core_source_t g_source;            /* discovered install source image */
+static bool g_source_found = false;       /* whether discovery succeeded */
+
+/* Format the source-image line shown on SELECT/CONFIRM/WRITING.
+ * Returns a static buffer; "" if no source was found. */
+static const char * source_line(void)
+{
+	static char buf[256];
+	if(!g_source_found) {
+		snprintf(buf, sizeof(buf), "Source: no installation image found");
+		return buf;
+	}
+	char sizebuf[32];
+	core_fmt_size(g_source.bytes, sizebuf, sizeof(sizebuf));
+	snprintf(buf, sizeof(buf), "Source: %s (%s%s)", g_source.name, sizebuf,
+		 g_source.is_xz ? ", xz" : "");
+	return buf;
+}
 
 /*---- Screen handles -----------------------------------------------------*/
 
@@ -51,6 +72,7 @@ static int g_disk_count = 0;              /* number of valid entries above */
 static int g_selected_disk = 0;           /* index into g_disks (SELECT) */
 static int g_confirm_disk = 0;            /* index chosen on CONFIRM */
 static lv_obj_t * g_disk_list = NULL;     /* the SELECT screen disk list container */
+
 
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
@@ -527,7 +549,7 @@ static void build_select(void)
 	/* Sub-title / source image info, left-aligned. */
 	make_label(content, "Select the target device for the installation.",
 		   &lv_font_ubuntu_R_14, YARU_FG);
-	make_label(content, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
+	make_label(content, source_line(),
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
 	/* Target disk list, full width, vertically scrollable so systems with
@@ -634,7 +656,7 @@ static void build_confirm(void)
 	 * dialog's text. */
 	make_label(col, "All data on it will be lost.",
 		   &lv_font_ubuntu_R_14, YARU_WARNING);
-	make_label(col, "Source: ubuntu-core-26classic-amd64.img (1.2 GB)",
+	make_label(col, source_line(),
 		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
 	lv_obj_t * btns = make_button_row(content);
@@ -661,7 +683,7 @@ static void build_writing(void)
 
 	lv_obj_t * content = make_dialog_header(card, "Writing image");
 
-	make_label(content, "ubuntu-core-26classic-amd64.img",
+	make_label(content, g_source_found ? g_source.name : "(no source image)",
 		   &lv_font_ubuntu_M_16, YARU_FG);
 
 	lv_obj_t * bar = lv_bar_create(content);
@@ -808,6 +830,10 @@ void app_init(lv_display_t * disp)
 	create_cursor();
 	create_focus_ring();
 	setup_keyboard();
+
+	/* Decision A: discover the install source image once, up front. */
+	g_source_found = core_source_discover(&g_source);
+
 	build_select();
 	build_confirm();
 	build_writing();

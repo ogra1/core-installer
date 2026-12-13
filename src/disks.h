@@ -42,4 +42,12 @@ int core_disks_enumerate(core_disk_t * out, size_t max_disks);
  */
 char * core_fmt_size(uint64_t bytes, char * buf, size_t buflen);
 
+/**
+ * Kernel name of the disk the running system booted from (the root
+ * filesystem's backing whole disk), e.g. "nvme1n1". Used by the source
+ * discovery to avoid mounting the boot disk. Returns false if it cannot be
+ * determined (then the caller should not skip anything).
+ */
+bool core_boot_disk_name(char * name, size_t namelen);
+
 #endif /* DISKS_H */

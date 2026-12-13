@@ -223,6 +223,12 @@ static bool find_boot_disk(char * name, size_t namelen)
 	return found;
 }
 
+bool core_boot_disk_name(char * name, size_t namelen)
+{
+	return find_boot_disk(name, namelen);
+}
+
+
 /*---- public API ---------------------------------------------------------*/
 
 int core_disks_enumerate(core_disk_t * out, size_t max_disks)
