@@ -4,6 +4,7 @@
 
 #include <lvgl.h>
 
+LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_arrow;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_computer_symbolic_16;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_computer_symbolic_24;
 LV_ATTRIBUTE_EXTERN_DATA extern const lv_image_dsc_t img_computer_symbolic_32;

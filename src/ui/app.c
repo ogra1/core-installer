@@ -148,21 +148,13 @@ static void ev_key_esc(lv_event_t * e)
 
 static void create_cursor(void)
 {
-    /* High-contrast pointer: white dot with a dark ring + shadow so it is
-     * clearly visible on any background. Created visible (not hidden). */
-    cursor_obj = lv_obj_create(lv_layer_sys());
-    lv_obj_remove_style_all(cursor_obj);
-    lv_obj_set_size(cursor_obj, 16, 16);
-    lv_obj_set_style_translate_x(cursor_obj, -8, 0);
-    lv_obj_set_style_translate_y(cursor_obj, -8, 0);
-    lv_obj_set_style_radius(cursor_obj, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(cursor_obj, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(cursor_obj, lv_color_white(), 0);
-    lv_obj_set_style_border_width(cursor_obj, 2, 0);
-    lv_obj_set_style_border_color(cursor_obj, lv_color_black(), 0);
-    lv_obj_set_style_shadow_width(cursor_obj, 4, 0);
-    lv_obj_set_style_shadow_color(cursor_obj, lv_color_black(), 0);
-    lv_obj_set_style_shadow_opa(cursor_obj, LV_OPA_50, 0);
+    /* Classic arrow pointer (white fill, black outline) as an image so it
+     * reads as a real mouse cursor on any background. The image's hot spot
+     * is the arrow tip (top-left), so no translate offset is needed. */
+    cursor_obj = lv_image_create(lv_layer_sys());
+    lv_image_set_src(cursor_obj, &img_arrow);
+    lv_obj_set_style_bg_opa(cursor_obj, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(cursor_obj, 0, 0);
 }
 
 static void setup_keyboard(void)
@@ -171,11 +163,13 @@ static void setup_keyboard(void)
     lv_group_set_default(focus_group);
 }
 
-/* Add a focusable object to the group and give it focus styling. */
+/* Add a focusable object to the keyboard focus group. The FOCUSED /
+ * FOCUS_KEY states are managed automatically by LVGL when the group moves
+ * focus (via LV_EVENT_FOCUSED), and the focus outline style is applied by
+ * the theme on LV_STATE_FOCUS_KEY. */
 static void add_focusable(lv_obj_t * obj)
 {
     lv_group_add_obj(focus_group, obj);
-    lv_obj_add_state(obj, LV_STATE_FOCUS_KEY);
 }
 
 
