@@ -2,7 +2,7 @@
 # build-image.sh - assemble the bootable Ubuntu Core install stick (M6).
 #
 # Produces a raw GPT disk image (DESIGN.md section 2):
-#   p1: ESP,  FAT32, 64 MiB  - shim + signed GRUB + /boot/vmlinuz + initrd
+#   p1: ESP,  FAT32, sized   - shim + signed GRUB + /boot/vmlinuz + initrd
 #   p2: data, EXT4, rest     - /images/<core-image>.img[.xz]  (the source)
 #
 # UEFI-only (decision C) and SECURE-BOOT capable: the ESP carries Ubuntu's
@@ -19,7 +19,8 @@
 #     --image PATH      Core image (.img/.img.xz) to place in /images/
 #                       (REQUIRED - the stick is useless without a source)
 #     --size MiB        total image size (default: auto-sized from --image:
-#                       ESP 64 MiB + image size + 64 MiB headroom + 8 MiB)
+#                       ESP (kernel+initrd+bootloaders+headroom, min 64 MiB)
+#                       + image size + 64 MiB headroom + 8 MiB)
 #     --out PATH        output image (default: build/core-installer-stick.img)
 #
 # Requires (all in Ubuntu 26.04 archive): sgdisk dosfstools e2fsprogs
@@ -37,7 +38,7 @@ SIZE_MIB=0            # 0 = auto-size from the source image (see below)
 OUT="${BUILD_DIR}/core-installer-stick.img"
 DATA_LABEL="COREDATA"
 ESP_LABEL="COREESP"
-ESP_MIB=64            # ESP partition size (fixed)
+ESP_MIB=0             # ESP size; computed below from kernel+initrd+bootloaders
 NO_BUILD=0
 INITRD_EXPLICIT=0
 
@@ -82,6 +83,46 @@ case "$IMAGE" in
        echo "         the installer only auto-discovers *.img / *.img.xz." >&2 ;;
 esac
 
+# ---- Resolve kernel + Secure Boot bootloader paths ----------------------
+# (Moved up so the ESP can be sized from the real file sizes below.)
+if [[ -z "$KERNEL" ]]; then
+    KVER="${CORE_KVER:-$(uname -r)}"
+    for cand in "/boot/vmlinuz-${KVER}" "/boot/vmlinuz"; do
+        [[ -f "$cand" ]] && KERNEL="$cand" && break
+    done
+fi
+[[ -n "$KERNEL" && -f "$KERNEL" ]] || {
+    echo "FATAL: kernel not found (set --kernel or CORE_KVER)" >&2; exit 1; }
+
+# Secure Boot: Ubuntu's PRE-SIGNED shim + signed GRUB (no custom signing,
+# no MOK enrollment). shimx64.efi.signed.latest is signed by
+# Microsoft+Canonical (trusted in every UEFI firmware db); the signed
+# grubx64.efi is signed by Canonical. The signed GRUB looks for its config
+# at the HARDWIRED path EFI/ubuntu/grub.cfg on the ESP.
+SHIM_EFI="/usr/lib/shim/shimx64.efi.signed.latest"
+SIGNED_GRUB_EFI="/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
+[[ -f "$SHIM_EFI" ]] || {
+    echo "FATAL: signed shim not found: $SHIM_EFI" >&2
+    echo "       Install it: sudo apt install shim-signed" >&2
+    exit 1; }
+[[ -f "$SIGNED_GRUB_EFI" ]] || {
+    echo "FATAL: signed GRUB not found: $SIGNED_GRUB_EFI" >&2
+    echo "       Install it: sudo apt install grub-efi-amd64-signed" >&2
+    exit 1; }
+
+# ---- Size the ESP from the real kernel + initrd + bootloader sizes -------
+# The ESP holds: vmlinuz + initrd.img + shim (BOOTX64.EFI) + the signed GRUB
+# (twice: EFI/ubuntu/ and EFI/BOOT/) + grub.cfg. The initrd in particular
+# grows with the driver set, so a fixed 64 MiB ESP can overflow (it did with
+# a 41 MiB initrd + 17 MiB kernel). Compute it, with FAT32 headroom, min 64.
+ESP_CONTENT_BYTES=$(( $(stat -c %s "$KERNEL") + $(stat -c %s "$INITRD") \
+                   + $(stat -c %s "$SHIM_EFI") + 2 * $(stat -c %s "$SIGNED_GRUB_EFI") ))
+ESP_CONTENT_MIB=$(( (ESP_CONTENT_BYTES + 1048575) / 1048576 ))
+# x1.5 for FAT32 cluster/FAT-table overhead + 8 MiB slack; floor at 64 MiB.
+ESP_MIB=$(( ESP_CONTENT_MIB * 3 / 2 + 8 ))
+[[ "$ESP_MIB" -ge 64 ]] || ESP_MIB=64
+echo "==> ESP sized: ${ESP_CONTENT_MIB} MiB content (kernel+initrd+shim+grub) => ${ESP_MIB} MiB partition"
+
 # ---- Auto-size the stick from the source image (unless --size given) ----
 # The data partition holds the source image AS-IS (a .xz stays compressed),
 # so it only needs to fit the COMPRESSED file. Size = ESP + image + headroom,
@@ -100,31 +141,6 @@ fi
     echo "FATAL: computed size ${SIZE_MIB} MiB is too small (ESP alone is ${ESP_MIB})" >&2
     exit 1
 }
-
-# Default kernel: prefer the CORE_KVER tree's image, else running kernel.
-if [[ -z "$KERNEL" ]]; then
-    KVER="${CORE_KVER:-$(uname -r)}"
-    for cand in "/boot/vmlinuz-${KVER}" "/boot/vmlinuz"; do
-        [[ -f "$cand" ]] && KERNEL="$cand" && break
-    done
-fi
-[[ -n "$KERNEL" && -f "$KERNEL" ]] || { echo "FATAL: kernel not found (set --kernel or CORE_KVER)" >&2; exit 1; }
-
-# Secure Boot: we use Ubuntu's PRE-SIGNED shim + signed GRUB (no custom
-# signing, no MOK enrollment). shimx64.efi.signed.latest is signed by
-# Microsoft+Canonical (trusted in every UEFI firmware db); the signed
-# grubx64.efi is signed by Canonical. The signed GRUB looks for its config
-# at the HARDWIRED path EFI/ubuntu/grub.cfg on the ESP.
-SHIM_EFI="/usr/lib/shim/shimx64.efi.signed.latest"
-SIGNED_GRUB_EFI="/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
-[[ -f "$SHIM_EFI" ]] || {
-    echo "FATAL: signed shim not found: $SHIM_EFI" >&2
-    echo "       Install it: sudo apt install shim-signed" >&2
-    exit 1; }
-[[ -f "$SIGNED_GRUB_EFI" ]] || {
-    echo "FATAL: signed GRUB not found: $SIGNED_GRUB_EFI" >&2
-    echo "       Install it: sudo apt install grub-efi-amd64-signed" >&2
-    exit 1; }
 
 WORK="$(mktemp -d /tmp/coreinst-stick.XXXXXX)"
 MNT_ESP="$WORK/esp"
