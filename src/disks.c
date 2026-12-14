@@ -27,6 +27,13 @@
 
 #define SYSFS_BLOCK "/sys/block"
 
+/* Minimum capacity for a candidate install target. A Ubuntu Core image is
+ * hundreds of MB compressed / GBs uncompressed, so anything smaller is never
+ * a valid target — this filters out tiny cloud-init/seed/config disks (which
+ * report a small but NONZERO size, so the plain ==0 check misses them).
+ * 16 MiB is far above any seed disk and far below any real target. */
+#define MIN_TARGET_BYTES (16ULL * 1024 * 1024)
+
 /*---- small sysfs helpers ------------------------------------------------*/
 
 /* Read the first line of a sysfs file; returns false if unreadable. */
@@ -276,7 +283,10 @@ int core_disks_enumerate(core_disk_t * out, size_t max_disks)
 
 		uint64_t sectors = 0;
 		snprintf(p, sizeof(p), "%s/size", base);
-		if(!read_u64(p, &sectors) || sectors == 0) continue;
+		if(!read_u64(p, &sectors)) continue;
+		/* Skip empty and too-small devices (seed/config disks). */
+		uint64_t bytes = sectors * 512ULL;
+		if(bytes < MIN_TARGET_BYTES) continue;
 
 		/* Hide the disk we booted from (unless the test hook says otherwise). */
 		if(have_boot && strcmp(name, boot_name) == 0) continue;
@@ -292,8 +302,8 @@ int core_disks_enumerate(core_disk_t * out, size_t max_disks)
 		uint64_t rem = 0;
 		dk->removable = read_u64(p, &rem) && rem != 0;
 
-		/* sysfs 'size' is in 512-byte sectors. */
-		dk->bytes = sectors * 512ULL;
+		/* sysfs 'size' is in 512-byte sectors (already computed above). */
+		dk->bytes = bytes;
 		count++;
 	}
 	closedir(d);
