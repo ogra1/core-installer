@@ -386,6 +386,10 @@ static void ev_disk_row_focused(lv_event_t * e)
 {
 	lv_obj_t * row = lv_event_get_target(e);
 	lv_obj_t * parent = lv_obj_get_parent(row);
+	/* Keep the focused row visible: with many disks the list scrolls, and
+	 * arrow-key navigation can move focus to a row that is out of view (the
+	 * focused row is also the SELECTED one, so it must stay on screen). */
+	lv_obj_scroll_to_view_recursive(row, LV_ANIM_OFF);
 	uint32_t cnt = lv_obj_get_child_count(parent);
 	for(uint32_t i = 0; i < cnt; i++) {
 		lv_obj_t * sib = lv_obj_get_child(parent, i);
@@ -961,9 +965,9 @@ static void ev_focus_raise(lv_event_t * e)
 
 static void create_cursor(void)
 {
-    /* Classic arrow pointer (white fill, black outline) as an image so it
-     * reads as a real mouse cursor on any background. The image's hot spot
-     * is the arrow tip (top-left), so no translate offset is needed. */
+    /* Ubuntu-style arrow pointer (black fill, thin white outline, baked
+     * drop shadow) as an image so it reads as a real mouse cursor on any
+     * background. */
     cursor_obj = lv_image_create(lv_layer_sys());
     /* The arrow PNG has its drop shadow baked into the alpha channel, so the
      * shadow follows the pointer SHAPE. (An LVGL style shadow would blur the
@@ -971,6 +975,12 @@ static void create_cursor(void)
     lv_image_set_src(cursor_obj, &img_arrow_shadow);
     lv_obj_set_style_bg_opa(cursor_obj, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(cursor_obj, 0, 0);
+    /* Hot spot: LVGL positions the cursor image with its TOP-LEFT corner at
+     * the pointer (lv_indev_set_cursor has no hot-spot offset), but the
+     * arrow tip sits at pixel (7,6) of the 38x38 canvas (the rest is shadow
+     * margin). Translate the image so the TIP lands exactly on the pointer. */
+    lv_obj_set_style_translate_x(cursor_obj, -7, 0);
+    lv_obj_set_style_translate_y(cursor_obj, -6, 0);
 }
 
 static void create_focus_ring(void)
@@ -1059,6 +1069,10 @@ static void build_select(void)
 	lv_obj_set_flex_flow(disks, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(disks, 8, 0);
 	lv_obj_set_scroll_dir(disks, LV_DIR_VER);
+	/* MODE_AUTO: the (styled) scrollbar appears as soon as the list scrolls.
+	 * (MODE_ON would draw a useless full-height track when the list does NOT
+	 * overflow; AUTO stays hidden until it is relevant.) ev_disk_row_focused()
+	 * scrolls the focused row into view, so keyboard navigation reveals it. */
 	lv_obj_set_scrollbar_mode(disks, LV_SCROLLBAR_MODE_AUTO);
 	g_disk_list = disks;
 

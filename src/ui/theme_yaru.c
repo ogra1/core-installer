@@ -20,6 +20,8 @@ static lv_style_t style_btn_primary;/* accent-filled button */
 static lv_style_t style_btn_destructive;
 static lv_style_t style_label;      /* default text */
 static lv_style_t style_btn_hover;  /* button hover (pointer over) */
+static lv_style_t style_scrollbar;         /* list scrollbar (LV_PART_SCROLLBAR) */
+static lv_style_t style_scrollbar_scrolled; /* ...more opaque once scrolled */
 
 static bool styles_inited = false;
 
@@ -85,6 +87,25 @@ static void styles_init(void)
 	lv_style_set_bg_color(&style_btn_hover, lv_color_lighten(YARU_HOVER, 30));
 	lv_style_set_bg_opa(&style_btn_hover, LV_OPA_COVER);
 
+	/* List scrollbar: thin, light-grey, rounded - Yaru/GNOME look. Applied to
+	 * LV_PART_SCROLLBAR in yaru_apply_cb (the default theme's scrollbar style
+	 * is NOT applied because we replace its apply cb; without this the part's
+	 * bg_opa stays 0 and lv_obj_get_scrollbar_area() skips drawing entirely). */
+	lv_style_init(&style_scrollbar);
+	lv_style_set_bg_color(&style_scrollbar, YARU_FG_INSENSITIVE);
+	lv_style_set_bg_opa(&style_scrollbar, LV_OPA_40);
+	lv_style_set_radius(&style_scrollbar, LV_RADIUS_CIRCLE);
+	lv_style_set_width(&style_scrollbar, 6);
+	lv_style_set_pad_all(&style_scrollbar, 4);
+
+	/* Once the list is being scrolled, make the thumb more visible. */
+	lv_style_init(&style_scrollbar_scrolled);
+	lv_style_set_bg_color(&style_scrollbar_scrolled, YARU_FG_INSENSITIVE);
+	lv_style_set_bg_opa(&style_scrollbar_scrolled, LV_OPA_COVER);
+	lv_style_set_radius(&style_scrollbar_scrolled, LV_RADIUS_CIRCLE);
+	lv_style_set_width(&style_scrollbar_scrolled, 6);
+	lv_style_set_pad_all(&style_scrollbar_scrolled, 4);
+
 	styles_inited = true;
 }
 
@@ -109,6 +130,12 @@ static void yaru_apply_cb(lv_theme_t * theme, lv_obj_t * obj)
 	if(lv_obj_check_type(obj, &lv_label_class)) {
 		lv_obj_add_style(obj, &style_label, 0);
 	}
+
+	/* Scrollbars: Yaru styling (see styles_init). Needed because this apply cb
+	 * replaces the default theme's, which would otherwise style the part. */
+	lv_obj_add_style(obj, &style_scrollbar, LV_PART_SCROLLBAR);
+	lv_obj_add_style(obj, &style_scrollbar_scrolled,
+			 LV_PART_SCROLLBAR | LV_STATE_SCROLLED);
 }
 
 /*---- Public API --------------------------------------------------------*/
