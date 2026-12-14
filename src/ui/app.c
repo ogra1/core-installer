@@ -433,11 +433,16 @@ static void ev_goto_select(lv_event_t * e)
 	app_goto(SCREEN_SELECT);
 }
 
+void app_request_cancel(void)
+{
+	g_write_cancel = true;
+}
+
 /* Cancel pressed on the WRITING screen: ask the writer to stop. */
 static void ev_write_cancel(lv_event_t * e)
 {
 	(void)e;
-	g_write_cancel = true;
+	app_request_cancel();
 }
 
 void app_start_write(void)
@@ -479,15 +484,24 @@ static void ui_write_finish(core_write_result_t result)
 {
 	if(result == CORE_WRITE_OK) {
 		app_goto(SCREEN_DONE);
-	} else {
-		/* Show the real error message on the ERROR screen. */
-		if(g_error_detail != NULL) {
-			lv_label_set_text(g_error_detail,
-					  g_write_err[0] ? g_write_err
-							 : "An error occurred.");
-		}
-		app_goto(SCREEN_ERROR);
+		return;
 	}
+
+	/* Not OK: show a meaningful message on the ERROR screen. A user cancel
+	 * is NOT an error — say so explicitly. Otherwise show the writer's real
+	 * error message (falling back to a generic one only if somehow empty). */
+	const char * msg;
+	if(result == CORE_WRITE_CANCELLED) {
+		msg = "Writing canceled by the user.";
+	} else if(g_write_err[0] != '\0') {
+		msg = g_write_err;
+	} else {
+		msg = "An error occurred during the write.";
+	}
+	if(g_error_detail != NULL) {
+		lv_label_set_text(g_error_detail, msg);
+	}
+	app_goto(SCREEN_ERROR);
 }
 
 /* ESC key handler: cancel/go back to the previous screen. */
@@ -1070,7 +1084,7 @@ static void * writer_thread(void * arg)
 		.cancel_requested = &g_write_cancel,
 	};
 
-	char err[sizeof(g_write_err)];
+	char err[sizeof(g_write_err)] = "";
 	core_write_result_t result = core_writer_run(&w, err, sizeof(err));
 	snprintf(g_write_err, sizeof(g_write_err), "%s", err);
 

@@ -145,6 +145,12 @@ int main(void)
 	const char * sw_env = getenv("CORE_START_WRITE");
 	int start_write = sw_env ? atoi(sw_env) : 0;
 
+	/* Test hook: CORE_CANCEL_WRITE=1 cancels an in-flight write a few frames
+	 * after CORE_START_WRITE, so the cancel/error path can be exercised
+	 * without input injection. */
+	const char * cw_env = getenv("CORE_CANCEL_WRITE");
+	int cancel_write = cw_env ? atoi(cw_env) : 0;
+
 	LV_LOG_WARN("entering main loop");
 	const char * dump_path = getenv("CORE_DUMP_PPM");
 	/* Dump frame is configurable so a screen reached only after input can be
@@ -161,6 +167,10 @@ int main(void)
 		if(start_write && frames == 8) {
 			app_start_write();
 			start_write = 0; /* once */
+		}
+		if(cancel_write && frames == 20) {
+			app_request_cancel();
+			cancel_write = 0; /* once */
 		}
 		if(goto_screen >= 0 && frames == goto_frame) {
 			app_goto((app_screen_t)goto_screen);

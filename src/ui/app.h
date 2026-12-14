@@ -39,4 +39,9 @@ void app_select_disk(int idx);
  *  test hook). */
 void app_start_write(void);
 
+/** Request cancellation of an in-flight write (the writer checks the flag
+ *  between chunks). Called by the WRITING screen's Cancel button (and ESC),
+ *  and by the CORE_CANCEL_WRITE test hook. */
+void app_request_cancel(void);
+
 #endif /*APP_H*/
