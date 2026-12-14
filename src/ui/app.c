@@ -1,8 +1,7 @@
-/* app.c - core-installer UI state machine and screens (M2 mockups).
+/* app.c - core-installer UI state machine and screens.
  *
- * Static mockups of the five installer screens per DESIGN.md §5.1, styled
- * with the Yaru dark theme. Buttons navigate between screens so the whole
- * flow can be clicked through; real data/writer logic lands in M3/M4.
+ * The installer screens per DESIGN.md §5.1, styled with the Yaru dark theme.
+ * Buttons navigate between screens so the whole flow can be clicked through.
  */
 
 #include "app.h"
@@ -130,6 +129,7 @@ static bool g_verify_active = false;
 static pthread_t g_verify_thread;
 static lv_obj_t * g_verify_bar = NULL;     /* VERIFY-screen progress bar */
 static lv_obj_t * g_verify_status = NULL;  /* VERIFY-screen status line */
+static lv_obj_t * g_verify_desc = NULL;    /* VERIFY-screen description line */
 static char g_verify_err[128] = "";        /* last verify error message */
 /* Separate throttle state for the verify pass. */
 static struct timespec g_vprog_last = { 0, 0 };
@@ -814,6 +814,20 @@ static void ev_verify(lv_event_t * e)
 	(void)e;
 	if(g_verify_active || !g_source_found) return;
 
+	/* Name the disk being verified (the installed result), not the source. */
+	if(g_verify_desc != NULL) {
+		char desc[128];
+		if(g_confirm_disk >= 0 && g_confirm_disk < g_disk_count) {
+			snprintf(desc, sizeof(desc),
+				 "Checking the image installed on %s against the "
+				 "source.", g_disks[g_confirm_disk].path);
+		} else {
+			snprintf(desc, sizeof(desc),
+				 "Checking the installed image against the source.");
+		}
+		lv_label_set_text(g_verify_desc, desc);
+	}
+
 	app_goto(SCREEN_VERIFY);
 
 	g_verify_cancel = false;
@@ -911,9 +925,9 @@ static void focus_ring_show(lv_obj_t * obj)
 	lv_obj_set_pos(focus_ring, c.x1 - pad, c.y1 - pad);
 	lv_obj_set_hidden(focus_ring, false);
 	/* Only show the ring when the focused object belongs to the active
-	 * screen. (The M2 mockup shares one focus group across all screens, so
-	 * focus can land on widgets of inactive screens; their coordinates are
-	 * meaningless on the active screen.) */
+	 * screen. (Safety net: focus should never land on an inactive screen's
+	 * widgets, but if it does, their coordinates are meaningless on the
+	 * active screen.) */
 	lv_obj_t * act = lv_screen_active();
 	lv_obj_t * q = obj;
 	bool on_active = false;
@@ -1261,10 +1275,14 @@ static void build_verify(void)
 	lv_obj_t * card = make_card(scr_verify);
 	card_objs[SCREEN_VERIFY] = card;
 
-	lv_obj_t * content = make_dialog_header(card, "Verifying image");
+	lv_obj_t * content = make_dialog_header(card, "Verifying installation");
 
-	make_label(content, g_source_found ? g_source.name : "(no source image)",
-		   &lv_font_ubuntu_M_16, YARU_FG);
+	/* Description line: names the target disk being checked. The screen is
+	 * built once at startup, so ev_verify refreshes the text before the
+	 * verify starts (the target can only change on the SELECT/CONFIRM
+	 * screens, which cannot be reached from here). */
+	g_verify_desc = make_label(content, "",
+				   &lv_font_ubuntu_M_16, YARU_FG);
 
 	lv_obj_t * bar = lv_bar_create(content);
 	lv_obj_set_size(bar, LV_PCT(100), 14);

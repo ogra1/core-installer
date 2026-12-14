@@ -1,6 +1,6 @@
 /* src/main.c - core-installer appliance entry point.
  *
- * M2: Yaru dark theme + static screen mockups (SELECT → CONFIRM →
+ * Yaru dark theme + the installer screens (SELECT → CONFIRM →
  * WRITING → DONE|ERROR) on top of the built-in Linux DRM driver (dumb
  * buffers) and evdev input.
  *
@@ -111,7 +111,7 @@ static void dump_draw_buf_ppm(lv_display_t * disp, const char * path)
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
-	LV_LOG_INFO("core-installer M2 starting");
+	LV_LOG_INFO("core-installer starting");
 
 	lv_init();
 	lv_tick_set_cb(core_tick_get);

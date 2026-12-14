@@ -1,9 +1,7 @@
-/* app.h - core-installer UI state machine and screens (M2 mockups).
+/* app.h - core-installer UI state machine and screens.
  *
  * State machine per DESIGN.md §5.1:
  *   SELECT → CONFIRM → WRITING → DONE | ERROR
- * M2 renders static mockups of each screen; real data/writer logic lands
- * in M3/M4.
  */
 
 #ifndef APP_H

@@ -35,7 +35,7 @@
 #define LV_LOG_PRINTF 1
 
 /*---- Images ----------------------------------------------------------*/
-/* PNG decoding for icons (Yaru assets land in M2). */
+/* PNG decoding for icons (Yaru assets). */
 #define LV_USE_LODEPNG 1
 
 /*---- Drivers ---------------------------------------------------------*/
