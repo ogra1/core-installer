@@ -32,6 +32,8 @@ typedef struct {
 	bool is_xz;        /* true if the file is xz-compressed */
 	char mountpoint[128]; /* where the containing partition is mounted ("" if
 			       * the path was given directly, not discovered) */
+	char mount_device[64]; /* the block device mounted at mountpoint (e.g.
+				* /dev/vda2); "" if not discovered via mount-scan */
 } core_source_t;
 
 /**

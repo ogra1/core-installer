@@ -10,6 +10,7 @@
 #include "xzstream.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,15 +86,17 @@ static bool scan_dir(const char * dir, core_source_t * out)
 
 /*---- device-node creation (no udev) -------------------------------------*/
 
-/* Ensure /dev/<name> exists, creating it from the sysfs major:minor. */
-static bool ensure_dev_node(const char * sysfs_block, const char * name)
+/* Ensure /dev/<name> exists, creating it from the sysfs major:minor.
+ * `sysfs_dir` is the partition's sysfs directory (e.g. /sys/block/vda/vda2),
+ * which carries the 'dev' file with its major:minor. */
+static bool ensure_dev_node(const char * sysfs_dir, const char * name)
 {
 	char devpath[64];
 	snprintf(devpath, sizeof(devpath), "/dev/%.31s", name);
 	if(access(devpath, F_OK) == 0) return true;
 
-	char p[320];
-	snprintf(p, sizeof(p), "%.255s/%.31s/dev", sysfs_block, name);
+	char p[352];
+	snprintf(p, sizeof(p), "%.300s/dev", sysfs_dir);
 	FILE * f = fopen(p, "r");
 	if(f == NULL) return false;
 	int maj = 0, min = 0;
@@ -114,19 +117,24 @@ static bool ensure_dev_node(const char * sysfs_block, const char * name)
 
 /* Try to mount devpath read-only at mnt and look for an image under /images/.
  * Returns true if an image was found (fills *out, sets mountpoint). */
-static bool try_mount_scan(const char * sysfs_block, const char * part_name,
+static bool try_mount_scan(const char * sysfs_dir, const char * part_name,
 			   const char * mnt, core_source_t * out)
 {
 	char devpath[64];
 	snprintf(devpath, sizeof(devpath), "/dev/%.31s", part_name);
-	if(!ensure_dev_node(sysfs_block, part_name)) return false;
+	if(!ensure_dev_node(sysfs_dir, part_name)) return false;
 
 	/* Try the filesystem types the stick data partition uses (DESIGN.md:
 	 * vfat for the ESP, ext4 for the data partition). Read-only always. */
 	static const char * fsts[] = { "ext4", "vfat", NULL };
 	bool mounted = false;
+	bool dbg = getenv("CORE_DEBUG_SOURCE") != NULL;
 	for(int i = 0; fsts[i] != NULL; i++) {
-		if(mount(devpath, mnt, fsts[i], MS_RDONLY, NULL) == 0) {
+		int r = mount(devpath, mnt, fsts[i], MS_RDONLY, NULL);
+		if(dbg)
+			fprintf(stderr, "[source] mount %s -> %s: %d (%s)\n",
+				devpath, fsts[i], r, r == 0 ? "ok" : strerror(errno));
+		if(r == 0) {
 			mounted = true;
 			break;
 		}
@@ -137,34 +145,71 @@ static bool try_mount_scan(const char * sysfs_block, const char * part_name,
 	snprintf(imgdir, sizeof(imgdir), "%.127s%s", mnt, IMAGE_DIR);
 	bool found = scan_dir(imgdir, out);
 
-	/* Always unmount what we mounted (even on success: the writer re-mounts
-	 * or keeps the path; for discovery we just need to know it exists). */
-	umount(mnt);
-
 	if(found) {
+		/* KEEP the partition mounted: the writer reads the source image
+		 * through this mountpoint for the whole install session. The
+		 * mount is read-only and the stick stays inserted, so this is
+		 * safe for the appliance lifetime. Record where + what so the
+		 * mount can be tracked / re-established if ever needed. */
 		snprintf(out->mountpoint, sizeof(out->mountpoint), "%s", mnt);
+		snprintf(out->mount_device, sizeof(out->mount_device), "%s", devpath);
+		if(dbg)
+			fprintf(stderr, "[source] keeping %s mounted at %s\n",
+				devpath, mnt);
 		return true;
 	}
+
+	/* No image here: unmount and keep scanning other partitions. */
+	umount(mnt);
 	return false;
 }
 
-/* Enumerate partitions from sysfs and mount-scan each (skipping the boot
- * disk's partitions). Returns true if an image was found. */
+/* Enumerate partitions from sysfs and mount-scan each for an /images/
+ * directory. Returns true if an image was found.
+ *
+ * NOTE: unlike the target-disk enumeration (disks.c), the source scan does
+ * NOT skip the boot disk. In the appliance model (decision B) the initrd
+ * runs from RAM and the install source lives on the boot stick's data
+ * partition (decision A) - so the boot stick's partitions are exactly where
+ * we WANT to look. Target-side safety (never install onto the running
+ * system's disk) is handled separately in disks.c. */
+/* Try to mount-scan a single partition (given its sysfs dir + name). */
+static bool scan_partition(const char * sysfs_dir, const char * part_name,
+			   const char * mnt, core_source_t * out, bool dbg)
+{
+	if(dbg) fprintf(stderr, "[source] scanning partition %s\n", part_name);
+	return try_mount_scan(sysfs_dir, part_name, mnt, out);
+}
+
+/* Enumerate partitions from sysfs and mount-scan each for an /images/
+ * directory. Returns true if an image was found.
+ *
+ * sysfs layout: /sys/block/<disk>/ holds whole disks (vda, sda, nvme0n1);
+ * their partitions are subdirectories /sys/block/<disk>/<disk><N>, each
+ * carrying a 'partition' file. We must descend one level to find them.
+ *
+ * NOTE: unlike the target-disk enumeration (disks.c), the source scan does
+ * NOT skip the boot disk. In the appliance model (decision B) the initrd
+ * runs from RAM and the install source lives on the boot stick's data
+ * partition (decision A) - so the boot stick's partitions are exactly where
+ * we WANT to look. Target-side safety (never install onto the running
+ * system's disk) is handled separately in disks.c. */
 static bool mount_scan(core_source_t * out)
 {
 	const char * sysfs_block = "/sys/block";
 	char mnt[] = "/tmp/coreinst-mnt"; /* scratch mountpoint (tmpfs-backed) */
 
-	/* Never mount the boot disk (safety: the source must not be the
-	 * running system's disk). */
-	char boot[32] = "";
-	bool have_boot = core_boot_disk_name(boot, sizeof(boot));
+	/* The mountpoint must exist before mount(2); /tmp is tmpfs in the
+	 * appliance but the subdir is not created for us. */
+	mkdir(mnt, 0755);
+	bool dbg = getenv("CORE_DEBUG_SOURCE") != NULL;
+	if(dbg) fprintf(stderr, "[source] mount_scan: scanning %s\n", sysfs_block);
 
 	DIR * d = opendir(sysfs_block);
-	if(d == NULL) return false;
+	if(d == NULL) { if(dbg) fprintf(stderr, "[source] mount_scan: opendir failed\n"); return false; }
 
-	struct dirent * ent;
 	bool found = false;
+	struct dirent * ent;
 	while((ent = readdir(d)) != NULL && !found) {
 		const char * name = ent->d_name;
 		if(name[0] == '.') continue;
@@ -172,20 +217,31 @@ static bool mount_scan(core_source_t * out)
 		char base[320];
 		snprintf(base, sizeof(base), "%.255s/%.31s", sysfs_block, name);
 
-		/* Skip the boot disk itself and its partitions. */
-		if(have_boot && strcmp(name, boot) == 0) continue;
-		if(have_boot && strncmp(name, boot, strlen(boot)) == 0 &&
-		   name[strlen(boot)] != '\0') {
-			/* name starts with boot name (e.g. sda1 vs sda) */
+		/* A top-level entry may itself be a partition (rare) or a whole
+		 * disk. Check for a 'partition' file first. */
+		char p[320];
+		snprintf(p, sizeof(p), "%.300s/partition", base);
+		if(access(p, F_OK) == 0) {
+			found = scan_partition(base, name, mnt, out, dbg);
 			continue;
 		}
 
-		/* Only scan partitions (the data partition is a partition). */
-		char p[320];
-		snprintf(p, sizeof(p), "%.300s/partition", base);
-		if(access(p, F_OK) != 0) continue;
-
-		found = try_mount_scan(sysfs_block, name, mnt, out);
+		/* Otherwise descend into the disk's partition subdirectories. */
+		DIR * dd = opendir(base);
+		if(dd == NULL) continue;
+		struct dirent * pent;
+		while((pent = readdir(dd)) != NULL && !found) {
+			const char * pn = pent->d_name;
+			if(pn[0] == '.') continue;
+			char pp[352];
+			snprintf(pp, sizeof(pp), "%.300s/%.31s/partition", base, pn);
+			if(access(pp, F_OK) != 0) continue; /* not a partition */
+			/* Partition's sysfs dir is <base>/<pn>. */
+			char pdbuf[352];
+			snprintf(pdbuf, sizeof(pdbuf), "%.300s/%.31s", base, pn);
+			found = scan_partition(pdbuf, pn, mnt, out, dbg);
+		}
+		closedir(dd);
 	}
 	closedir(d);
 	return found;
@@ -197,6 +253,8 @@ bool core_source_discover(core_source_t * out)
 {
 	if(out == NULL) return false;
 	memset(out, 0, sizeof(*out));
+	bool dbg = getenv("CORE_DEBUG_SOURCE") != NULL;
+	if(dbg) fprintf(stderr, "[source] discover: start\n");
 
 	/* 1. Explicit path (grub coreinst.image= via env, or test hook). */
 	const char * explicit_path = getenv("CORE_SOURCE_IMAGE");
@@ -225,11 +283,14 @@ bool core_source_discover(core_source_t * out)
 	 *    partition is mounted and /images/ lives on the running root; this
 	 *    also covers running the binary directly on a system that already
 	 *    has /images/ (no mounting needed). */
-	if(scan_dir(IMAGE_DIR, out)) return true;
+	if(dbg) fprintf(stderr, "[source] discover: trying local %s\n", IMAGE_DIR);
+	if(scan_dir(IMAGE_DIR, out)) { if(dbg) fprintf(stderr, "[source] discover: found via local %s\n", IMAGE_DIR); return true; }
 
 	/* 4. Mount-scan of stick data partitions (appliance: stick not yet
 	 *    mounted at /). */
-	if(mount_scan(out)) return true;
+	if(dbg) fprintf(stderr, "[source] discover: trying mount_scan\n");
+	if(mount_scan(out)) { if(dbg) fprintf(stderr, "[source] discover: found via mount_scan\n"); return true; }
 
+	if(dbg) fprintf(stderr, "[source] discover: NOT FOUND\n");
 	return false;
 }
