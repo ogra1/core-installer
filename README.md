@@ -2,7 +2,7 @@
 
 Minimal graphical installer for Ubuntu Core disk images.
 
-The installer is a small LVGL 9 application (DRM/KMS backend, evdev
+The installer is a small (~7.5MB) LVGL 9 application (DRM/KMS backend, evdev
 input, Yaru dark theme, Ubuntu font) that runs as PID 1 from a dracut
 appliance initrd. It discovers the Ubuntu Core image on the install
 stick, lets you pick a target disk (whole disks only, boot media
