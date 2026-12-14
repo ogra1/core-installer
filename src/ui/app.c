@@ -32,6 +32,9 @@ extern const lv_image_dsc_t img_ubuntu_logo;
 /*---- Decision A: source-image discovery state -------------------------- */
 static core_source_t g_source;            /* discovered install source image */
 static bool g_source_found = false;       /* whether discovery succeeded */
+static bool g_source_mount_active = false;/* source partition currently mounted
+					   * (false after a write released it, so
+					   * a retry re-mounts; see app_start_write) */
 
 /* Format the source-image line shown on SELECT/CONFIRM/WRITING.
  * Returns a static buffer; "" if no source was found. */
@@ -491,6 +494,27 @@ void app_start_write(void)
 		return;
 	}
 
+	/* A previous write released the source mount (see ui_write_finish). If
+	 * this is a retry, re-discover so the data partition is mounted again
+	 * and the source path is valid. Re-discovery also re-validates that the
+	 * media is still present; if it was pulled, g_source_found goes false and
+	 * the guard above (on the next attempt) / the disabled Install button
+	 * handle it. */
+	if(g_source_found && !g_source_mount_active) {
+		g_source_found = core_source_discover(&g_source);
+		g_source_mount_active = g_source_found &&
+				     g_source.mountpoint[0] != '\0';
+		if(!g_source_found) {
+			snprintf(g_write_err, sizeof(g_write_err),
+				 "The installation media is no longer available. "
+				 "Re-insert it and restart.");
+			if(g_error_detail != NULL)
+				lv_label_set_text(g_error_detail, g_write_err);
+			app_goto(SCREEN_ERROR);
+			return;
+		}
+	}
+
 	app_goto(SCREEN_WRITING);
 
 	/* Kick off the write on a worker thread (LVGL is single-threaded; the
@@ -526,6 +550,17 @@ static void ev_goto_writing(lv_event_t * e)
 /* Called on the UI thread when the writer finishes: show the real outcome. */
 static void ui_write_finish(core_write_result_t result)
 {
+	/* The write is done (OK / ERROR / CANCELLED) and the writer thread has
+	 * closed the source file, so release the install media: unmount the data
+	 * partition the source image lives on. Without this, pulling the USB key
+	 * / SD card after the write would leave the kernel with a live mount on a
+	 * vanished block device (I/O errors / hangs / warnings). Done for ALL
+	 * outcomes so the media is always safe to remove from here on. */
+	if(g_source_mount_active) {
+		core_source_unmount(&g_source);
+		g_source_mount_active = false;
+	}
+
 	if(result == CORE_WRITE_OK) {
 		app_goto(SCREEN_DONE);
 		return;
@@ -1180,6 +1215,7 @@ void app_init(lv_display_t * disp)
 
 	/* Decision A: discover the install source image once, up front. */
 	g_source_found = core_source_discover(&g_source);
+	g_source_mount_active = g_source_found && g_source.mountpoint[0] != '\0';
 
 	build_select();
 	build_confirm();

@@ -51,4 +51,16 @@ bool core_source_discover(core_source_t * out);
 /** True if path ends in .xz and has the xz magic. */
 bool core_source_is_xz(const char * path);
 
+/**
+ * Unmount the partition a discovered source image lives on (if any).
+ *
+ * Call this once the install write has finished and the source image is no
+ * longer being read, so the install media (USB stick / SD card) can be
+ * removed safely: leaving the data partition mounted while the media is
+ * pulled would give the kernel a live mount on a vanished block device
+ * (I/O errors / hangs / warnings). Idempotent and safe to call when the
+ * source was not discovered via mount-scan (mountpoint == "").
+ */
+void core_source_unmount(core_source_t * src);
+
 #endif /* SOURCE_H */

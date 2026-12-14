@@ -294,3 +294,26 @@ bool core_source_discover(core_source_t * out)
 	if(dbg) fprintf(stderr, "[source] discover: NOT FOUND\n");
 	return false;
 }
+
+void core_source_unmount(core_source_t * src)
+{
+	if(src == NULL) return;
+	if(src->mountpoint[0] == '\0') return; /* not mount-scanned */
+
+	bool dbg = getenv("CORE_DEBUG_SOURCE") != NULL;
+	if(umount(src->mountpoint) != 0) {
+		if(dbg)
+			fprintf(stderr, "[source] unmount %s failed: %s\n",
+				src->mountpoint, strerror(errno));
+		/* Lazy-detach as a fallback so a busy mount still goes away
+		 * (the media can then be removed without a live mount). */
+		if(umount2(src->mountpoint, MNT_DETACH) != 0 && dbg)
+			fprintf(stderr, "[source] lazy unmount %s failed: %s\n",
+				src->mountpoint, strerror(errno));
+	} else if(dbg) {
+		fprintf(stderr, "[source] unmounted %s\n", src->mountpoint);
+	}
+
+	src->mountpoint[0] = '\0';
+	src->mount_device[0] = '\0';
+}
