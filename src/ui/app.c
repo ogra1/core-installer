@@ -70,6 +70,12 @@ static lv_group_t * cur_group;     /* group that add_focusable() targets */
 static core_disk_t g_disks[CORE_MAX_DISKS]; /* enumerated target disks */
 static int g_disk_count = 0;              /* number of valid entries above */
 static int g_selected_disk = 0;           /* index into g_disks (SELECT) */
+/* Map from VISIBLE disk-row index (child index in the list) to the g_disks[]
+ * index. Needed because build_select skips disks too small for the image, so
+ * the child index no longer equals the g_disks index. g_disk_count_visible is
+ * the number of valid entries. */
+static int g_disk_visible[CORE_MAX_DISKS];
+static int g_disk_count_visible = 0;
 static int g_confirm_disk = 0;            /* index chosen on CONFIRM */
 static lv_obj_t * g_disk_list = NULL;     /* the SELECT screen disk list container */
 
@@ -236,11 +242,13 @@ static void ev_disk_row_clicked(lv_event_t * e)
 			lv_obj_remove_state(sib, LV_STATE_CHECKED);
 		}
 	}
-	/* Remember which disk is selected (child index == g_disks index, since
-	 * build_select adds exactly one row per disk, in order). */
+	/* Remember which disk is selected: translate the visible child index to
+	 * the g_disks[] index via the visible map (build_select skips disks too
+	 * small for the image, so child index != g_disks index). */
 	for(uint32_t i = 0; i < cnt; i++) {
 		if(lv_obj_get_child(parent, i) == row) {
-			g_selected_disk = (int)i;
+			g_selected_disk = ((int)i < g_disk_count_visible) ?
+				g_disk_visible[i] : 0;
 			break;
 		}
 	}
@@ -251,7 +259,15 @@ static void ev_disk_row_clicked(lv_event_t * e)
 void app_select_disk(int idx)
 {
 	if(g_disk_list == NULL || idx < 0 || idx >= g_disk_count) return;
-	lv_obj_t * row = lv_obj_get_child(g_disk_list, idx);
+	/* idx is a g_disks[] index; find the visible row that maps to it (the
+	 * disk may have been filtered out as too small, in which case there is
+	 * no row and nothing to select). */
+	int vis = -1;
+	for(int v = 0; v < g_disk_count_visible; v++) {
+		if(g_disk_visible[v] == idx) { vis = v; break; }
+	}
+	if(vis < 0) return;
+	lv_obj_t * row = lv_obj_get_child(g_disk_list, vis);
 	if(row == NULL) return;
 	uint32_t cnt = lv_obj_get_child_count(g_disk_list);
 	for(uint32_t i = 0; i < cnt; i++) {
@@ -279,7 +295,8 @@ static void ev_disk_row_focused(lv_event_t * e)
 		lv_obj_t * sib = lv_obj_get_child(parent, i);
 		if(sib == row) {
 			lv_obj_add_state(sib, LV_STATE_CHECKED);
-			g_selected_disk = (int)i;
+			g_selected_disk = ((int)i < g_disk_count_visible) ?
+				g_disk_visible[i] : 0;
 		} else {
 			lv_obj_remove_state(sib, LV_STATE_CHECKED);
 		}
@@ -569,15 +586,33 @@ static void build_select(void)
 
 	g_disk_count = core_disks_enumerate(g_disks, CORE_MAX_DISKS);
 	g_selected_disk = 0;
-	if(g_disk_count > 0) {
-		for(int i = 0; i < g_disk_count; i++) {
-			lv_obj_t * row = make_disk_row(disks, &g_disks[i]);
-			lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-			/* Pre-select the first disk so there is always a selection. */
-			if(i == 0) lv_obj_add_state(row, LV_STATE_CHECKED);
-		}
+
+	/* Filter out disks too small to hold the discovered image. The image's
+	 * DECOMPRESSED size is what must fit (an .xz expands on write), so use
+	 * uncompressed_bytes when known, else the on-stick size. */
+	uint64_t need = 0;
+	if(g_source_found) {
+		need = g_source.uncompressed_bytes ? g_source.uncompressed_bytes
+						   : g_source.bytes;
+	}
+	g_disk_count_visible = 0;
+	for(int i = 0; i < g_disk_count; i++) {
+		if(!core_disk_fits(&g_disks[i], need)) continue;
+		lv_obj_t * row = make_disk_row(disks, &g_disks[i]);
+		lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+		/* Record the visible-row -> g_disks index mapping. */
+		g_disk_visible[g_disk_count_visible] = i;
+		g_disk_count_visible++;
+	}
+	/* Pre-select the first fitting disk so there is always a selection when
+	 * at least one target exists. */
+	if(g_disk_count_visible > 0) {
+		lv_obj_t * first = lv_obj_get_child(disks, 0);
+		if(first != NULL) lv_obj_add_state(first, LV_STATE_CHECKED);
+		g_selected_disk = g_disk_visible[0];
 	} else {
-		/* No install targets (e.g. only the boot disk present). */
+		/* No install targets (e.g. only the boot disk present, or all
+		 * remaining disks are too small for the image). */
 		make_label(disks, "No installable disks found.",
 			   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 	}

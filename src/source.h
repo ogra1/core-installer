@@ -25,6 +25,10 @@ typedef struct {
 	char path[256];    /* full path to the image file on the (mounted) stick */
 	char name[128];    /* basename, for display */
 	uint64_t bytes;    /* file size on the stick (compressed if .xz) */
+	uint64_t uncompressed_bytes; /* DECOMPRESSED image size (what must fit on
+				      * the target); 0 if unknown or not xz. For
+				      * .xz this is read from the block header
+				      * without decoding (best-effort). */
 	bool is_xz;        /* true if the file is xz-compressed */
 	char mountpoint[128]; /* where the containing partition is mounted ("" if
 			       * the path was given directly, not discovered) */

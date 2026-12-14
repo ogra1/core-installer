@@ -50,4 +50,12 @@ char * core_fmt_size(uint64_t bytes, char * buf, size_t buflen);
  */
 bool core_boot_disk_name(char * name, size_t namelen);
 
+/**
+ * True if `disk` is large enough to hold an image of `image_bytes` bytes.
+ * Used to filter out target disks too small for the discovered source image
+ * (e.g. cloud-init seed disks). Returns true if image_bytes is 0 (unknown),
+ * so an unknown image size never hides disks.
+ */
+bool core_disk_fits(const core_disk_t * disk, uint64_t image_bytes);
+
 #endif /* DISKS_H */

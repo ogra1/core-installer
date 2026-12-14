@@ -7,6 +7,7 @@
 
 #include "source.h"
 #include "disks.h"
+#include "xzstream.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -66,6 +67,10 @@ static bool scan_dir(const char * dir, core_source_t * out)
 		snprintf(out->name, sizeof(out->name), "%.127s", n);
 		out->bytes = sz;
 		out->is_xz = is_xzimg;
+		/* For xz, read the decompressed size from the block header so
+		 * the UI can check the image fits on the target disk. */
+		out->uncompressed_bytes =
+			is_xzimg ? core_xz_uncompressed_size(path) : sz;
 		found = true;
 		break;
 	}
@@ -199,6 +204,8 @@ bool core_source_discover(core_source_t * out)
 			snprintf(out->name, sizeof(out->name), "%s", base);
 			out->bytes = sz;
 			out->is_xz = core_source_is_xz(explicit_path);
+			out->uncompressed_bytes = out->is_xz ?
+				core_xz_uncompressed_size(explicit_path) : sz;
 			return true;
 		}
 	}

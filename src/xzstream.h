@@ -37,6 +37,16 @@ uint64_t core_xz_total(const core_xz_stream_t * s);
 /** True if the file at path starts with the xz magic (FD 37 7A 58 5A 00). */
 bool core_xz_is_xz_file(const char * path);
 
+/**
+ * Best-effort UNCOMPRESSED size of an xz file, read from the first block's
+ * header WITHOUT decoding the stream. Returns the size in bytes, or 0 if it
+ * cannot be determined (the compressor did not store it, or the file is not
+ * a readable single-block xz). Useful for a pre-write "does it fit on the
+ * target?" check. For multi-block archives this returns only the first
+ * block's size (Ubuntu Core images are single-block, so this is exact).
+ */
+uint64_t core_xz_uncompressed_size(const char * path);
+
 /** Free the decoder. */
 void core_xz_close(core_xz_stream_t * s);
 

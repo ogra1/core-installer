@@ -139,6 +139,67 @@ uint64_t core_xz_total(const core_xz_stream_t * s)
 	return (s != NULL) ? s->total : 0;
 }
 
+/* Best-effort uncompressed size from the first xz Block header, using
+ * liblzma's own stream- and block-header decoders (no hand-rolled parsing).
+ * Returns the size in bytes, or 0 if it cannot be determined (the compressor
+ * did not store it, or this is not a readable single-block xz). */
+uint64_t core_xz_uncompressed_size(const char * path)
+{
+	if(path == NULL) return 0;
+	FILE * f = fopen(path, "rb");
+	if(f == NULL) return 0;
+
+	/* Read enough for the stream header + first Block header. */
+	uint8_t buf[128];
+	size_t n = fread(buf, 1, sizeof(buf), f);
+	fclose(f);
+	if(n < LZMA_STREAM_HEADER_SIZE) return 0;
+
+	static const uint8_t magic[6] = { 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00 };
+	if(memcmp(buf, magic, 6) != 0) return 0;
+
+	/* Decode the stream header to get the integrity-check type (the Block
+	 * header decoder needs it). */
+	lzma_stream_flags sflags;
+	memset(&sflags, 0, sizeof(sflags));
+	if(lzma_stream_header_decode(&sflags, buf) != LZMA_OK) return 0;
+
+	/* The first Block header begins right after the stream header. Its
+	 * first byte encodes the header size (0x00 would mean Index, not a
+	 * Block). */
+	size_t off = LZMA_STREAM_HEADER_SIZE;
+	if(off >= n) return 0;
+	uint8_t first = buf[off];
+	if(first == 0x00) return 0; /* Index/stop, not a Block */
+
+	uint32_t header_size = lzma_block_header_size_decode(first);
+	if(off + header_size > n) return 0; /* truncated */
+
+	lzma_block block;
+	memset(&block, 0, sizeof(block));
+	block.header_size = header_size;
+	block.check = sflags.check;
+	/* The filters array must have LZMA_FILTERS_MAX + 1 elements (five);
+	 * a smaller array makes lzma_block_header_decode fail with
+	 * LZMA_PROG_ERROR. Mark every slot unused (LZMA_VLI_UNKNOWN). */
+	lzma_filter filters[LZMA_FILTERS_MAX + 1];
+	for(size_t i = 0; i <= LZMA_FILTERS_MAX; i++) {
+		filters[i].id = LZMA_VLI_UNKNOWN;
+		filters[i].options = NULL;
+	}
+	block.filters = filters;
+
+	if(lzma_block_header_decode(&block, NULL, buf + off) != LZMA_OK) {
+		return 0;
+	}
+
+	/* uncompressed_size is LZMA_VLI_UNKNOWN (UINT64_MAX) when the
+	 * compressor did not store it. */
+	uint64_t u = block.uncompressed_size;
+	if(u == LZMA_VLI_UNKNOWN) return 0;
+	return u;
+}
+
 bool core_xz_is_xz_file(const char * path)
 {
 	if(path == NULL) return false;

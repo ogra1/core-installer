@@ -235,6 +235,14 @@ bool core_boot_disk_name(char * name, size_t namelen)
 	return find_boot_disk(name, namelen);
 }
 
+bool core_disk_fits(const core_disk_t * disk, uint64_t image_bytes)
+{
+	if(disk == NULL) return false;
+	/* An unknown image size (0) must never hide disks. */
+	if(image_bytes == 0) return true;
+	return disk->bytes >= image_bytes;
+}
+
 
 /*---- public API ---------------------------------------------------------*/
 
