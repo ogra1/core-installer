@@ -1,6 +1,9 @@
 # Ubuntu Core Graphical Installer — Design & Plan
 
-Status: **DRAFT v0.1 — for review** (2026-12-13)
+Status: **IMPLEMENTED — v1** (all milestones M0-M7 done, 2026-12-14).
+Originally drafted 2026-12-13 as v0.1 for review; the open questions in
+section 11 were all resolved as proposed (see below) and the design was
+built as written, with the additions noted inline.
 Scope: x86_64 only for the first iteration.
 
 ## 1. Goal
@@ -33,16 +36,20 @@ on UEFI machines (and in QEMU/OVMF for testing):
 +---------------------------------------------------------------+
 | GPT disk label                                                 |
 | +----------------------------+  +-----------------------------+|
-| | p1: ESP, FAT32, 64 MiB     |  | p2: data, EXT4, rest of disk||
-| |  /boot/grub/grub.cfg       |  |  /images/<core-image>.img   ||
-| |  /boot/vmlinuz             |  |                             ||
-| |  /boot/initrd.img          |  |                             ||
+| | p1: ESP, FAT32 (auto-sized)| | p2: data, EXT4, rest of disk||
+| |  EFI/BOOT/BOOTX64.EFI      | |  /images/<core-image>.img[.xz]||
+| |  EFI/ubuntu/grub{.cfg,x64} | |                             ||
+| |  boot/vmlinuz+initrd.img   | |                             ||
 | +----------------------------+  +-----------------------------+|
 +---------------------------------------------------------------+
 ```
 
-- **p1 (ESP)** holds GRUB (EFI binary + minimal grub.cfg), the Ubuntu
-  kernel (`vmlinuz` from `linux-image-generic`) and the installer initrd.
+- **p1 (ESP)** holds Ubuntu's pre-signed shim (`EFI/BOOT/BOOTX64.EFI`)
+  + signed GRUB (`EFI/ubuntu/grubx64.efi`, config at the hardwired
+  `EFI/ubuntu/grub.cfg` — the Secure Boot path, zero custom signing),
+  the Ubuntu kernel (`vmlinuz`) and the installer initrd. The ESP is
+  auto-sized from the real boot-content sizes (kernel + initrd + shim +
+  2x GRUB), not a fixed 64 MiB.
 - **p2 (data, EXT4)** holds the Ubuntu Core image to be installed.
   EXT4 instead of FAT32 because Core images can exceed the FAT32 4 GiB
   file-size limit; GRUB reads EXT4 natively and the *installer itself*
@@ -129,7 +136,9 @@ backend `src/lib/indev_backends/evdev.c`).
    - List of candidate target disks: icon (`drive-harddisk-symbolic`),
      model, capacity, transport (sata/nvme/usb/mmc), removable flag.
      Boot-media disks are **excluded/greyed out** (see §7).
-   - Buttons: `Install…` (accent, opens confirmation), `Quit` (poweroff).
+   - Buttons: `Install…` (accent, opens confirmation; disabled with a
+     clear message when no source image is found). (No Quit button in
+     the shipped v1 — the appliance has nothing to quit to.)
 2. **Confirmation dialog** (modal, Yaru `dialog-*` styling)
    - Destructive warning: "You are about to overwrite **/dev/sda**
      (Samsung SSD 970 EVO, 500 GB). **All data on it will be lost.**"
@@ -143,14 +152,22 @@ backend `src/lib/indev_backends/evdev.c`).
      overwritten — the dialog warned about this).
 4. **Done / Error**
    - Success: check icon, "Ubuntu Core installed successfully",
-     `Restart now` button (reboot(2)).
-   - Error: error icon, short message + last writer log lines,
+     `Verify` (optional post-write check, see below) and `Restart now`
+     (sync + reboot(2)). The install media is unmounted once the write
+     finishes, so it is safe to pull the stick here.
+   - Error: error icon + the real failure message (I/O errors, verify
+     mismatches with the exact byte offset, missing media on retry),
      `Restart` button.
+5. **Verify** (added after the original design — M7)
+   - "Verifying installation": re-reads the TARGET disk and
+     byte-compares it against the source (16 MiB chunks, progress bar,
+     cancel-safe). On success back to DONE; on mismatch the ERROR screen
+     names the first differing byte offset.
 
-State machine: `SELECT → CONFIRM → WRITING → DONE|ERROR`, implemented as
-LVGL screens with a tiny app-state struct; the writer runs in a worker
-thread and posts progress events to the UI thread (LVGL is not
-thread-safe; use an LVGL timer/event queue hand-off).
+State machine: `SELECT → CONFIRM → WRITING → DONE → (VERIFY) → DONE|ERROR`,
+implemented as LVGL screens with a tiny app-state struct; the writer
+(and the verify pass) run in worker threads and post progress/results to
+the UI thread via `lv_async_call` (LVGL is not thread-safe).
 
 ### 5.2 Yaru dark theme
 
@@ -206,64 +223,81 @@ on top of `lv_theme_default`.
 Deliberately not a `dd` subprocess — a small C engine so progress is
 exact and cancel is clean:
 
-- `open(src, O_RDONLY)`, `open(dst, O_WRONLY|O_EXCL-ish)`, loop:
-  `read()` into a 16–32 MiB buffer → `write()` → progress callback
-  `(bytes_done, bytes_total)` → UI update.
-- On completion: `fsync(dst)`, close; optional **verify pass**
-  (`coreinst.verify=1`): re-read and compare (byte-compare or SHA-256 —
-  decision deferred to M4; byte-compare is simplest and fast enough).
-- Cancel: flag checked between chunks; partial write is surfaced as an
-  error state (the confirmation dialog already warned).
-- Progress callback is throttled to ~10 Hz for the UI.
+- `open(src, O_RDONLY)`, `open(dst, O_WRONLY)`, loop:
+  `read()` into a 16 MiB buffer → `write()` → progress callback
+  `(bytes_done, bytes_total)` → UI update. Sources may be `.img.xz`:
+  decompressed INLINE while writing (`xzstream.c`, stream-decode;
+  progress = compressed bytes consumed / total).
+- On completion: `fsync(dst)`, close.
+- **Verify pass** (decided: byte-compare, user-triggered from the DONE
+  screen — not a cmdline flag): `core_writer_verify()` re-opens source
+  + target read-only and byte-compares chunk-by-chunk; reports the
+  exact first-mismatch offset on failure.
+- Cancel: flag checked between chunks; a user cancel is surfaced as
+  such (not an error); a partial write stays on disk (the confirmation
+  dialog already warned).
+- Progress callback is throttled to ~10 Hz for the UI. A safety
+  re-check (target still present, still the confirmed disk) runs right
+  before the write starts.
 
 ## 7. Safety measures (v1)
 
-1. **Never offer the boot medium as a target**: enumerate partitions of
-   the running system (the initrd knows its own block devices); exclude
-   any disk that contains the ESP/data partitions or the running root.
-   Identified by sysfs `dev` major:minor of all partitions of each disk.
-2. **Never write to the source image's own device** (same check).
-3. Confirmation dialog is mandatory; `Cancel` has default focus.
-4. Target list shows model + capacity so a same-size wrong disk is
-   at least visible.
-5. (Deferred, noted) optional "type INSTALL to confirm" hardening —
+1. **Whole disks only** as targets (decided F): partitions are never
+   offered; the list shows whole disks with model + capacity.
+2. **Never offer the install stick as a target**: the appliance initrd
+   has no root block device, so the disk holding the discovered source
+   image IS the stick and is excluded from the list (plus the boot disk
+   when detectable).
+3. **Never write to the source image's own device** (same check).
+4. Confirmation dialog is mandatory ("Overwrite /dev/sdX ?", model +
+   size, "All data on it will be lost."); Cancel has the arrival focus.
+5. Target list shows model + capacity so a same-size wrong disk is
+   at least visible; disks too small for the image are filtered out.
+6. The source partition is unmounted as soon as the write/verify
+   finishes, so pulling the media at DONE/ERROR is always safe.
+7. (Deferred, noted) optional "type INSTALL to confirm" hardening —
    skipped for v1 minimalism unless requested.
 
 ## 8. Repository layout & build system
 
 ```
 core-installer/
-├── README.md                  # build & usage quickstart
+├── README.md                  # overview + quickstart
 ├── docs/
 │   ├── DESIGN.md              # this document
-│   └── BUILD.md               # detailed build instructions
+│   ├── BUILD.md               # build instructions
+│   └── USAGE.md               # stick building, booting, install flow
 ├── CMakeLists.txt             # top-level build (LVGL via add_subdirectory)
 ├── src/
 │   ├── main.c                 # PID 1: mounts, device nodes, app start
 │   ├── disks.c/.h             # sysfs block-device enumeration
-│   ├── writer.c/.h            # write engine + progress
+│   ├── source.c/.h            # source-image discovery + mount handling
+│   ├── xzstream.c/.h          # inline xz decompression
+│   ├── writer.c/.h            # write engine + verify engine
 │   └── ui/
 │       ├── app.c/.h           # state machine, screens
 │       ├── theme_yaru.c/.h    # Yaru dark palette + widget styles
-│       ├── assets/            # generated PNG icons (checked in)
+│       ├── assets/            # generated C arrays (icons, logo, cursor)
 │       └── fonts/             # generated lv_font_ubuntu_*.c (checked in)
 ├── dracut/
 │   └── modules.d/99z-core-installer/
-│       ├── module-setup.sh
-│       └── install.sh
 ├── assets/
 │   ├── icons/                 # source SVGs (from yaru-theme-icon)
 │   ├── fonts/                 # Ubuntu TTFs (from fonts-ubuntu)
+│   ├── cursors/               # mouse-pointer source/render
+│   ├── ubuntu_logo.svg        # Ubuntu logo tag (vector source)
 │   └── ATTRIBUTIONS.md        # license/provenance notes
 ├── third_party/
 │   ├── lv_port_linux/         # vendored @ a0c3027 (MIT)
 │   └── lvgl/                  # vendored @ e6a0df5 (MIT, = lv_port_linux pin)
 └── scripts/
     ├── build.sh               # binary + dracut initrd
+    ├── build-image.sh         # assemble bootable stick (ESP+data, Secure Boot)
     ├── gen-fonts.sh           # TTF → lv_font C (subset ASCII)
     ├── gen-icons.sh           # SVG → PNG
-    ├── build-image.sh         # assemble bootable .img (ESP+data+grub)
-    └── test-qemu.sh           # OVMF boot + QMP screendump harness
+    ├── gen-icons-c.sh         # PNG → LVGL C arrays
+    ├── gen-cursor.py          # mouse-pointer asset from its vector definition
+    └── png2c.py               # single PNG → LVGL C array
 ```
 
 - **Third-party policy**: `lv_port_linux` (MIT) and LVGL (MIT) are
@@ -278,60 +312,66 @@ core-installer/
   yaru-theme-icon grub-efi-amd64-bin dosfstools e2fsprogs gdisk
   qemu-system-x86 ovmf dracut`.
 
-## 9. Testing strategy
+## 9. Testing strategy (as built)
 
-All testing happens headless in the `core-installer` LXD container:
+Testing happens in a dedicated test VM (`26-04-test-vm`, LXD, `/dev/kvm`)
+that runs a **nested-QEMU harness** (`/root/qemu-harness`, outside the
+repo):
 
-- **QEMU + OVMF** boot of the generated `.img` with two extra scratch
-  disks (`-drive` qcow2/raw files) as install targets.
-- No display server in the container: use QEMU **VNC + QMP `screendump`**
-  to capture PNG screenshots of the running GUI; `scripts/test-qemu.sh`
-  automates: boot → wait → screendump → (optionally) send input via QMP
-  `input-send-event`/VNC → assert on screenshots.
-- Write correctness verified by SHA-256 of target disk after install vs.
-  source image.
-- TCG emulation only (no KVM in container) — slow but sufficient for UI
-  and logic tests.
+- The app runs as PID 1 in a nested QEMU guest (dracut initrd, virtio
+  GPU/keyboard/tablet), with a scratch qcow2 as the install target —
+  real block-device writes verified **byte-for-byte** against the source.
+- **Input automation**: QMP `input-send-event` (virtio-keyboard keys,
+  virtio-tablet absolute pointer move/click) + VNC; screenshots via QMP
+  `screendump` (PPM → PNG). The full UI flow (SELECT → CONFIRM →
+  WRITING → DONE → VERIFY) was driven and captured end-to-end.
+- **Secure Boot** boot verified (q35 + OVMF secboot CODE + `.ms.fd`
+  VARS with the Microsoft CA).
+- The app's env-gated `CORE_*` test hooks (docs/USAGE.md#test-hooks)
+  drive screens/writes/sysfs without manual input; kernel-cmdline
+  `coreinst.VAR=value` args are exported by the appliance init.
+- Real-hardware validation: successful installs on physical machines,
+  including a Secure-Boot-enabled UEFI machine.
 
 ## 10. Milestones (each = one reviewable patch)
 
-| # | Deliverable | Verification |
-|---|-------------|--------------|
-| M0 | Repo skeleton + this design doc + README | review (now) |
-| M1 | Vendored LVGL/lv_port_linux + CMake build of a trivial DRM "hello" app | builds in container |
-| M2 | Yaru theme + Ubuntu font + icon pipeline + static screen mockups | QEMU screendump of each screen |
-| M3 | Disk enumeration + target-list UI (real sysfs data) | QEMU with 2 scratch disks, screenshot review |
-| M4 | Writer engine + confirm + progress + done/error flow | full install onto scratch disk in QEMU, sha256 match |
-| M5 | dracut module, initrd with binary as /init, device-node creation | QEMU boots into GUI as PID 1 |
-| M6 | `build-image.sh`: ESP+GRUB+kernel+initrd+data partition, end-to-end | USB-stick image boots & installs a real Core image in QEMU |
-| M7 | Hardening & polish (verify pass, error UX, BIOS boot if wanted) | as per items |
+All milestones are DONE (verified as noted):
+
+| # | Deliverable | Verification | Status |
+|---|-------------|--------------|--------|
+| M0 | Repo skeleton + this design doc + README | review | done |
+| M1 | Vendored LVGL/lv_port_linux + CMake build | builds in container | done |
+| M2 | Yaru theme + Ubuntu font + icon pipeline + screens | QEMU screendump of each screen | done |
+| M3 | Disk enumeration + target-list UI (real sysfs data) | QEMU with scratch disks, screenshot review | done |
+| M4 | Writer engine + confirm + progress + done/error flow | full install onto scratch disk, byte-for-byte match | done |
+| M5 | dracut module, initrd with binary as /init, device-node creation | QEMU boots into GUI as PID 1 | done |
+| M6 | `build-image.sh`: ESP+data stick, UEFI + Secure Boot, auto-size | real-hardware install + QEMU/OVMF (incl. Secure Boot) | done |
+| M7 | Verify pass + hide install stick from targets | e2e + unit tests (good/corrupt/truncated) | done |
+
+(BIOS boot was considered for M7 and consciously dropped — Ubuntu Core
+itself expects UEFI + Secure Boot.)
 
 Workflow (per house rules): **no commits inside the container after M0**;
 each milestone lands as an uncommitted working-tree change plus a
 `git diff` patch file in `/root/core-installer-<topic>.diff` for you to
 pull, apply and commit upstream; you re-sync the container afterwards.
 
-## 11. Open questions (need your input)
+## 11. Open questions — ALL RESOLVED (as proposed)
 
-- **A. Source image location**: proposed = second EXT4 partition on the
-  boot stick (`/images/*.img`, auto-discovered). Alternative: fixed
-  kernel-cmdline path only, or network fetch (adds complexity). OK?
-- **B. Initrd model**: proposed = PID-1 appliance (our binary is `/init`,
-  no systemd/udev/shell in the initrd — most minimal, matches "starts as
-  the default process"). Alternative = systemd-based initrd with the GUI
-  as default unit (more robust device handling via udev, but heavier and
-  less "default process"-like). OK with the appliance model?
-- **C. Boot mode**: proposed = **UEFI-only** (most minimal GRUB setup,
-  matches "most minimal possible"). Adding BIOS/CSM boot (grub-pc +
-  hybrid MBR) is possible later (M7). OK?
-- **D. Third-party vendoring**: proposed = vendored pinned copies
-  (self-contained tree). Alternative = git submodules. OK?
-- **E. Linking**: proposed = dynamic glibc (dracut ships the libs).
-  Static (musl or glibc-static) as fallback. OK?
-- **F. Test image**: for M4/M6 I propose downloading a real Ubuntu Core
-  image (e.g. core24 pc, ~1.5–2 GB) for the end-to-end test; synthetic
-  images for early milestones. Any preference (core22/core24/classic
-  model, channel)?
+- **A. Source image location**: RESOLVED — second EXT4 partition on the
+  boot stick (`/images/*.img[.xz]`, auto-discovered; `.xz` decompressed
+  inline while writing).
+- **B. Initrd model**: RESOLVED — PID-1 appliance (binary is `/init`,
+  no systemd/udev; device nodes created from sysfs).
+- **C. Boot mode**: RESOLVED — **UEFI-only**, and BIOS boot was
+  consciously dropped for v1 (Ubuntu Core itself expects UEFI + Secure
+  Boot). Secure Boot works via Ubuntu's pre-signed shim + signed GRUB.
+- **D. Third-party vendoring**: RESOLVED — vendored pinned copies
+  (`third_party/VERSIONS`), self-contained tree.
+- **E. Linking**: RESOLVED — dynamic glibc (dracut ships the libs).
+- **F. Test image**: RESOLVED — real Ubuntu Core images from
+  cdimage.ubuntu.com (26/stable amd64) for e2e; synthetic images for
+  early milestones.
 
 ## 12. References / pinned versions
 

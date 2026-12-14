@@ -4,36 +4,61 @@ Minimal graphical installer for Ubuntu Core disk images.
 
 The installer is a small LVGL 9 application (DRM/KMS backend, evdev
 input, Yaru dark theme, Ubuntu font) that runs as PID 1 from a dracut
-initrd on Ubuntu 26.04. It lets you pick a target disk, confirms the
-destructive overwrite explicitly, and writes a pre-partitioned Ubuntu
-Core image with a progress bar.
+appliance initrd. It discovers the Ubuntu Core image on the install
+stick, lets you pick a target disk (whole disks only, boot media
+hidden), confirms the destructive overwrite explicitly, writes the
+image with a progress bar, and offers a post-write verification pass
+that byte-compares the installed result against the source.
 
-The release artifact is a bootable x86_64 disk image (USB stick) with a
-minimal GRUB (UEFI) setup that boots the Ubuntu kernel straight into the
-installer initrd; the Core image to install lives on a data partition of
-the same stick.
-
-See [docs/DESIGN.md](docs/DESIGN.md) for the full design and
-[docs/BUILD.md](docs/BUILD.md) for build instructions (both currently
-draft — design under review).
+The release artifact is a bootable x86_64 USB stick image (GPT: ESP +
+data partition) that boots via UEFI — including with Secure Boot enabled
+(Ubuntu's pre-signed shim + signed GRUB, zero custom signing) — and
+carries the Core image to install on its data partition.
 
 ## Status
 
-Design phase — see docs/DESIGN.md (draft v0.1). No code yet.
+**v1** — feature-complete and pre-production-clean (2026-12-14).
+Validated end-to-end: real hardware installs (incl. a Secure Boot
+machine), byte-for-byte verified writes in a nested-QEMU harness, full
+UI flow driven by automated keyboard/mouse input.
+
+## Quickstart
+
+```sh
+# build the installer binary + appliance initrd
+scripts/build.sh
+
+# build the bootable install stick (rebuilds the app by default)
+sudo scripts/build-image.sh --image /path/to/ubuntu-core.img
+
+# write it to a USB stick, boot the target machine from it (UEFI),
+# pick the target disk, confirm, install, then Verify + Restart.
+```
+
+See [docs/USAGE.md](docs/USAGE.md) for the full usage guide,
+[docs/BUILD.md](docs/BUILD.md) for build instructions and
+[docs/DESIGN.md](docs/DESIGN.md) for the design (all milestones
+implemented).
 
 ## Layout
 
 ```
-docs/            design + build documentation
+docs/            usage + build + design documentation
 src/             installer application (C, LVGL)
+  main.c         PID 1 entry: mounts, device nodes, app start
+  disks.c/h      sysfs block-device enumeration (whole disks only)
+  source.c/h     source-image discovery + mount handling
+  xzstream.c/h   inline xz decompression while writing
+  writer.c/h     write engine + verify engine (worker thread)
+  ui/            app state machine, Yaru theme, generated assets/fonts
 dracut/          dracut module that turns the binary into an initrd /init
-assets/          source fonts/icons + attributions
+assets/          source SVGs/fonts + the Ubuntu logo vector + cursors
 third_party/     vendored lv_port_linux + LVGL (pinned, MIT)
-scripts/         build, asset generation, image assembly, QEMU tests
+scripts/         build, asset generation, stick assembly, cursor gen
 ```
 
 ## Workflow note
 
-Development happens in an LXD container. After the initial commit, all
-changes are delivered as uncommitted working-tree diffs (patch files in
-`/root/`) for upstream review; nothing is committed inside the container.
+Development happens in an LXD container. Changes are delivered as
+uncommitted working-tree diffs (patch files in `/root/`) for upstream
+review; nothing is committed inside the container.
