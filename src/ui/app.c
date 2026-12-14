@@ -340,9 +340,14 @@ static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk)
 	lv_obj_set_style_pad_column(row, 10, 0); /* gap between icon and text */
 	lv_obj_set_clickable(row, true);
 
-	/* Icon: fixed 24x24. */
+	/* Icon: fixed 24x24. Yaru symbolic icons are faint by design (they sit
+	 * on dark backgrounds); on the row's light-grey checked/selected state
+	 * they would vanish, so recolor to the foreground colour (same as the
+	 * row text) for strong contrast in both the normal and checked states. */
 	lv_obj_t * icon = make_icon(row, &img_drive_harddisk_symbolic_24);
 	lv_obj_set_size(icon, 24, 24);
+	lv_obj_set_style_image_recolor(icon, YARU_FG, 0);
+	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
 
 	char sizebuf[32];
 	core_fmt_size(disk->bytes, sizebuf, sizeof(sizebuf));
