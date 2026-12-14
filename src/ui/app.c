@@ -10,6 +10,7 @@
 #include "assets/icons.h"
 #include "disks.h"
 #include "source.h"
+#include "writer.h"
 
 /* Wallpaper is generated separately (too large for icons.c); declared
  * here so regenerating icons.h never clobbers the declaration. */
@@ -19,10 +20,14 @@ extern const lv_image_dsc_t img_ubuntu_logo;
 
 #include <lvgl/indev/lv_indev.h>
 #include <lvgl/core/lv_group.h>
+#include <lvgl/misc/lv_async.h>
 #include <linux/input.h>  /* KEY_SPACE, for Space-activates-like-Enter */
 
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /*---- Decision A: source-image discovery state -------------------------- */
 static core_source_t g_source;            /* discovered install source image */
@@ -91,12 +96,33 @@ static int g_disk_count_visible = 0;
 static int g_confirm_disk = 0;            /* index chosen on CONFIRM */
 static lv_obj_t * g_disk_list = NULL;     /* the SELECT screen disk list container */
 
+/*---- M4: writer engine state -------------------------------------------- */
+static volatile bool g_write_cancel = false; /* set by Cancel; read by writer */
+static bool g_write_active = false;          /* a write is in progress */
+static pthread_t g_write_thread;             /* worker thread handle */
+/* WRITING-screen widgets updated by the progress callback (UI thread only). */
+static lv_obj_t * g_write_bar = NULL;
+static lv_obj_t * g_write_status = NULL;
+/* ERROR-screen detail label, set to the real error message on failure. */
+static lv_obj_t * g_error_detail = NULL;
+static char g_write_err[128] = "";           /* last error message */
+/* Progress-throttle state, reset at the start of each write (app_start_write). */
+static struct timespec g_prog_last = { 0, 0 };
+static uint64_t g_prog_last_done = 0;
+static struct timespec g_prog_last_t = { 0, 0 };
+
 
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
 static void ev_key_esc(lv_event_t * e);
 static void ev_focus_raise(lv_event_t * e);
 static void ev_disk_row_focused(lv_event_t * e);
+struct prog_msg { uint64_t done, total; double mbs; };
+static void ui_write_progress_msg(void * arg);
+static void ui_write_finish_msg(void * arg);
+static void ui_write_finish(core_write_result_t result);
+static void ev_write_cancel(lv_event_t * e);
+static void * writer_thread(void * arg);
 static void build_confirm(void);
 static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk);
 static lv_obj_t * make_button_row(lv_obj_t * parent);
@@ -407,23 +433,61 @@ static void ev_goto_select(lv_event_t * e)
 	app_goto(SCREEN_SELECT);
 }
 
+/* Cancel pressed on the WRITING screen: ask the writer to stop. */
+static void ev_write_cancel(lv_event_t * e)
+{
+	(void)e;
+	g_write_cancel = true;
+}
+
+void app_start_write(void)
+{
+	app_goto(SCREEN_WRITING);
+
+	/* Kick off the write on a worker thread (LVGL is single-threaded; the
+	 * writer posts progress + the result back via lv_async_call). */
+	if(!g_write_active && g_source_found) {
+		g_write_cancel = false;
+		/* Reset progress-throttle state for this write. */
+		g_prog_last = (struct timespec){ 0, 0 };
+		g_prog_last_done = 0;
+		g_prog_last_t = (struct timespec){ 0, 0 };
+		g_write_active = true;
+		if(pthread_create(&g_write_thread, NULL, writer_thread, NULL) != 0) {
+			g_write_active = false;
+			/* Could not start the writer: surface an error. */
+			snprintf(g_write_err, sizeof(g_write_err),
+				 "cannot start write thread");
+			ui_write_finish(CORE_WRITE_ERROR);
+		} else {
+			/* Fire-and-forget worker: it posts its own result via
+			 * lv_async_call and then exits, so detach it (no join)
+			 * to avoid leaking the thread handle on repeat installs. */
+			pthread_detach(g_write_thread);
+		}
+	}
+}
+
 static void ev_goto_writing(lv_event_t * e)
 {
 	(void)e;
-	app_goto(SCREEN_WRITING);
+	app_start_write();
 }
 
-static void ev_goto_done(lv_event_t * e)
+/* Called on the UI thread when the writer finishes: show the real outcome. */
+static void ui_write_finish(core_write_result_t result)
 {
-	(void)e;
-	app_goto(SCREEN_DONE);
-}
-
-
-static void ev_goto_error(lv_event_t * e)
-{
-	(void)e;
-	app_goto(SCREEN_ERROR);
+	if(result == CORE_WRITE_OK) {
+		app_goto(SCREEN_DONE);
+	} else {
+		/* Show the real error message on the ERROR screen. */
+		if(g_error_detail != NULL) {
+			lv_label_set_text(g_error_detail,
+					  g_write_err[0] ? g_write_err
+							 : "An error occurred.");
+		}
+		app_goto(SCREEN_ERROR);
+	}
 }
 
 /* ESC key handler: cancel/go back to the previous screen. */
@@ -768,7 +832,8 @@ static void build_writing(void)
 	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_pad_all(bar, 2, 0);
 	lv_bar_set_range(bar, 0, 100);
-	lv_bar_set_value(bar, 42, LV_ANIM_OFF);
+	lv_bar_set_value(bar, 0, LV_ANIM_OFF);
+	g_write_bar = bar;   /* updated by the writer progress callback */
 	/* Visible track (lighter than the card) + accent indicator. The indicator
 	 * needs an explicit bg_opa too, else it can render transparent. Round ends
 	 * (Yaru style) on both track and indicator. */
@@ -779,21 +844,16 @@ static void build_writing(void)
 	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
 	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 
-	make_label(content, "42%  ·  512 MB / 1.2 GB  ·  84 MB/s  ·  ETA 0:14",
-		   &lv_font_ubuntu_R_14, YARU_FG);
+	g_write_status = make_label(content, "Preparing…",
+				    &lv_font_ubuntu_R_14, YARU_FG);
 
-	/* Demo navigation so the whole state machine is clickable in M2;
-	 * the real writer engine (M4) replaces these with actual progress. */
 	lv_obj_t * btns = make_button_row(content);
 
-	lv_obj_t * done = make_button(btns, "Simulate success", false);
-	lv_obj_add_event_cb(done, ev_goto_done, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t * err = make_button(btns, "Simulate failure", false);
-	lv_obj_add_event_cb(err, ev_goto_error, LV_EVENT_CLICKED, NULL);
-
+	/* Cancel aborts the in-flight write (the writer checks the flag between
+	 * chunks); the disk is left partially written, as the confirmation
+	 * dialog already warned. */
 	lv_obj_t * cancel = make_button(btns, "Cancel", false);
-	lv_obj_add_event_cb(cancel, ev_goto_select, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(cancel, ev_write_cancel, LV_EVENT_CLICKED, NULL);
 	cancel_btns[SCREEN_WRITING] = cancel;
 }
 
@@ -866,9 +926,10 @@ static void build_error(void)
 	lv_obj_set_style_pad_column(body, 14, 0);
 	make_icon(body, &img_dialog_error_symbolic_32);
 	/* Destructive red (#c7162b) is too dark on the dark card; Yaru's warning
-	 * orange (#f99b11) reads clearly while still signalling a problem. */
-	make_label(body, "write error at sector 1048576: Input/output error",
-		   &lv_font_ubuntu_R_14, YARU_WARNING);
+	 * orange (#f99b11) reads clearly while still signalling a problem.
+	 * The text is replaced with the real writer error on failure. */
+	g_error_detail = make_label(body, "An error occurred during the write.",
+				    &lv_font_ubuntu_R_14, YARU_WARNING);
 
 	lv_obj_t * btns = make_button_row(content);
 	lv_obj_t * restart = make_button(btns, "Restart", false);
@@ -898,6 +959,130 @@ static void create_wallpaper(lv_display_t * disp)
 			lv_display_get_vertical_resolution(disp));
 	lv_obj_align(wallpaper_obj, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_style_bg_opa(wallpaper_obj, LV_OPA_TRANSP, 0);
+}
+
+/*---- M4: writer worker thread + UI-thread callbacks --------------------- */
+
+/* Progress callback, runs on the WRITER thread. Throttled to ~10 Hz and
+ * marshalled to the UI thread via lv_async_call (LVGL is not thread-safe). */
+static void writer_progress(uint64_t done, uint64_t total, void * user)
+{
+	(void)user;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	/* Throttle: only post at most ~10 Hz, or on the final chunk. */
+	long ms = (now.tv_sec - g_prog_last.tv_sec) * 1000L +
+		  (now.tv_nsec - g_prog_last.tv_nsec) / 1000000L;
+	bool final = (total > 0 && done >= total);
+	if(!final && ms < 100) return;
+
+	g_prog_last = now;
+	uint64_t delta = done - g_prog_last_done;
+	struct timespec dt = now;
+	/* speed over the last interval */
+	double secs = (dt.tv_sec - g_prog_last_t.tv_sec) +
+		      (dt.tv_nsec - g_prog_last_t.tv_nsec) / 1e9;
+	double mbs = 0.0;
+	if(secs > 0.0 && g_prog_last_t.tv_sec != 0)
+		mbs = (double)delta / secs / 1e6;
+	g_prog_last_done = done;
+	g_prog_last_t = now;
+
+	/* Pack the values for the UI callback. Heap-allocated because
+	 * lv_async_call takes a single void* and frees it in the callback. */
+	struct prog_msg * m = malloc(sizeof(*m));
+	if(m == NULL) return;
+	m->done = done;
+	m->total = total;
+	m->mbs = mbs;
+	lv_async_call(ui_write_progress_msg, m);
+}
+
+/* UI-thread callback: update the progress bar + status line. */
+static void ui_write_progress_msg(void * arg)
+{
+	struct prog_msg * m = (struct prog_msg *)arg;
+	uint64_t done = m->done, total = m->total;
+	double mbs = m->mbs;
+	free(m);
+
+	if(g_write_bar != NULL && total > 0) {
+		uint32_t pct = (uint32_t)(done * 100 / total);
+		if(pct > 100) pct = 100;
+		lv_bar_set_value(g_write_bar, pct, LV_ANIM_OFF);
+	}
+	if(g_write_status != NULL) {
+		char dbs[32], tbs[32], sb[64];
+		core_fmt_size(done, dbs, sizeof(dbs));
+		core_fmt_size(total > 0 ? total : done, tbs, sizeof(tbs));
+		char eta[32] = "";
+		if(total > 0 && mbs > 0.0) {
+			double rem = (double)(total - done) / (mbs * 1e6);
+			if(rem < 0) rem = 0;
+			int r = (int)rem;
+			snprintf(eta, sizeof(eta), "  ·  ETA %d:%02d", r / 60, r % 60);
+		}
+		snprintf(sb, sizeof(sb), "%.0f MB/s%s", mbs, eta);
+		char line[160];
+		snprintf(line, sizeof(line), "%s / %s  ·  %s", dbs, tbs, sb);
+		lv_label_set_text(g_write_status, line);
+	}
+}
+
+/* UI-thread callback: the write finished. Transition to DONE or ERROR. */
+static void ui_write_finish_msg(void * arg)
+{
+	core_write_result_t * r = (core_write_result_t *)arg;
+	core_write_result_t result = *r;
+	free(r);
+	g_write_active = false;
+	ui_write_finish(result);
+}
+
+/* Writer worker thread: run the write, post progress + the result. */
+static void * writer_thread(void * arg)
+{
+	(void)arg;
+
+	/* TEST HOOK: CORE_WRITE_TARGET overrides the write target (debug-only,
+	 * lets the full flow be exercised against a scratch file without a real
+	 * block device). Production builds leave it unset. */
+	static char target_override[256];
+	const char * dst = g_disks[g_confirm_disk].path;
+	const char * to = getenv("CORE_WRITE_TARGET");
+	if(to != NULL && to[0] != '\0') {
+		snprintf(target_override, sizeof(target_override), "%s", to);
+		dst = target_override;
+	}
+
+	core_writer_cfg_t cfg = {
+		.src_path = g_source.path,
+		.dst_path = dst,
+		.src_is_xz = g_source.is_xz,
+		.total_bytes = g_source.uncompressed_bytes ?
+			g_source.uncompressed_bytes : g_source.bytes,
+	};
+	core_writer_t w = {
+		.cfg = &cfg,
+		.progress = writer_progress,
+		.progress_user = NULL,
+		.cancel_requested = &g_write_cancel,
+	};
+
+	char err[sizeof(g_write_err)];
+	core_write_result_t result = core_writer_run(&w, err, sizeof(err));
+	snprintf(g_write_err, sizeof(g_write_err), "%s", err);
+
+	core_write_result_t * r = malloc(sizeof(*r));
+	if(r != NULL) {
+		*r = result;
+		lv_async_call(ui_write_finish_msg, r);
+	} else {
+		/* Extremely unlikely (OOM): fall back to a direct call. */
+		ui_write_finish(result);
+	}
+	return NULL;
 }
 
 void app_init(lv_display_t * disp)

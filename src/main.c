@@ -139,6 +139,12 @@ int main(void)
 	const char * sel_env = getenv("CORE_SELECT_DISK");
 	int sel_disk = sel_env ? atoi(sel_env) : -1;
 
+	/* Test hook: CORE_START_WRITE=1 begins the install write after startup
+	 * (drives the WRITING screen + writer thread without input injection).
+	 * Pair with CORE_WRITE_TARGET=/path to write to a scratch file. */
+	const char * sw_env = getenv("CORE_START_WRITE");
+	int start_write = sw_env ? atoi(sw_env) : 0;
+
 	LV_LOG_WARN("entering main loop");
 	const char * dump_path = getenv("CORE_DUMP_PPM");
 	/* Dump frame is configurable so a screen reached only after input can be
@@ -151,6 +157,10 @@ int main(void)
 		if(sel_disk >= 0 && frames == 5) {
 			app_select_disk(sel_disk);
 			sel_disk = -1; /* once */
+		}
+		if(start_write && frames == 8) {
+			app_start_write();
+			start_write = 0; /* once */
 		}
 		if(goto_screen >= 0 && frames == goto_frame) {
 			app_goto((app_screen_t)goto_screen);

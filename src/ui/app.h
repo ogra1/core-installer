@@ -33,4 +33,10 @@ void app_indev_attached(lv_indev_t * indev, lv_evdev_type_t type);
  *  g_selected_disk). Test hook helper; no-op if out of range. */
 void app_select_disk(int idx);
 
+/** Begin the install write: switch to the WRITING screen and start the writer
+ *  worker thread. No-op if a write is already running or no source was found.
+ *  Called by the CONFIRM screen's Install button (and by the CORE_START_WRITE
+ *  test hook). */
+void app_start_write(void);
+
 #endif /*APP_H*/

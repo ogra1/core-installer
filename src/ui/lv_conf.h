@@ -23,7 +23,7 @@
 
 /*---- OS --------------------------------------------------------------*/
 /* No RTOS: the app feeds the tick itself (see src/main.c). */
-#define LV_USE_OS   LV_OS_NONE
+#define LV_USE_OS   LV_OS_PTHREAD
 
 /*---- Display ---------------------------------------------------------*/
 /* XRGB8888 matches the dumb-buffer / simpledrm framebuffer layout. */

@@ -56,6 +56,7 @@ add_executable(core-installer
     src/disks.c
     src/source.c
     src/xzstream.c
+    src/writer.c
     src/ui/app.c
     src/ui/theme_yaru.c
     src/ui/assets/icons.c
@@ -80,7 +81,7 @@ target_include_directories(core-installer PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui)
 
-target_link_libraries(core-installer PRIVATE lvgl::lvgl lzma)
+target_link_libraries(core-installer PRIVATE lvgl::lvgl lzma pthread)
 
 target_compile_options(core-installer PRIVATE
     -Wall -Wextra -Wno-unused-parameter)
