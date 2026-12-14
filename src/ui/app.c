@@ -608,8 +608,12 @@ static void build_select(void)
 						   : g_source.bytes;
 	}
 	g_disk_count_visible = 0;
+	int too_small = 0;   /* disks present but too small for the image */
 	for(int i = 0; i < g_disk_count; i++) {
-		if(!core_disk_fits(&g_disks[i], need)) continue;
+		if(!core_disk_fits(&g_disks[i], need)) {
+			too_small++;
+			continue;
+		}
 		lv_obj_t * row = make_disk_row(disks, &g_disks[i]);
 		lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
 		/* Record the visible-row -> g_disks index mapping. */
@@ -622,9 +626,18 @@ static void build_select(void)
 		lv_obj_t * first = lv_obj_get_child(disks, 0);
 		if(first != NULL) lv_obj_add_state(first, LV_STATE_CHECKED);
 		g_selected_disk = g_disk_visible[0];
+	} else if(too_small > 0) {
+		/* Disks exist but none is large enough for the image — say so
+		 * explicitly (and how much is needed) rather than the generic
+		 * "no disks" message, which would be misleading. */
+		char needbuf[32];
+		core_fmt_size(need, needbuf, sizeof(needbuf));
+		char msg[128];
+		snprintf(msg, sizeof(msg),
+			 "No disk is large enough (needs %s).", needbuf);
+		make_label(disks, msg, &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 	} else {
-		/* No install targets (e.g. only the boot disk present, or all
-		 * remaining disks are too small for the image). */
+		/* Genuinely no install targets (e.g. only the boot disk). */
 		make_label(disks, "No installable disks found.",
 			   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 	}
