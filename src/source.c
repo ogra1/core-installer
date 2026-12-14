@@ -31,7 +31,10 @@ static bool has_suffix(const char * s, const char * suf)
 
 bool core_source_is_xz(const char * path)
 {
-	return path != NULL && has_suffix(path, ".xz");
+	/* Decide by CONTENT, not filename: sniff the xz magic (FD 37 7A 58 5A
+	 * 00). A raw .img misnamed .xz, or an .xz named .img, is handled
+	 * correctly either way. Falls back to false for unreadable files. */
+	return core_xz_is_xz_file(path);
 }
 
 /* stat a file, returning its size; false if not a regular file. */
@@ -66,11 +69,13 @@ static bool scan_dir(const char * dir, core_source_t * out)
 		snprintf(out->path, sizeof(out->path), "%.255s", path);
 		snprintf(out->name, sizeof(out->name), "%.127s", n);
 		out->bytes = sz;
-		out->is_xz = is_xzimg;
+		/* is_xz reflects the actual file CONTENT (magic bytes), not the
+		 * filename, so a misnamed image is still handled correctly. */
+		out->is_xz = core_source_is_xz(path);
 		/* For xz, read the decompressed size from the block header so
 		 * the UI can check the image fits on the target disk. */
 		out->uncompressed_bytes =
-			is_xzimg ? core_xz_uncompressed_size(path) : sz;
+			out->is_xz ? core_xz_uncompressed_size(path) : sz;
 		found = true;
 		break;
 	}
