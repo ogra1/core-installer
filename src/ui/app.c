@@ -74,6 +74,8 @@ static int32_t card_center_y[5];  /* cached centered y per card */
 static lv_obj_t * wallpaper_obj;  /* full-screen wallpaper (bottom layer) */
 static int active_screen = SCREEN_SELECT;
 static lv_obj_t * cancel_btns[5];  /* per-screen Cancel button (ESC activates it) */
+static lv_obj_t * btn_install_select; /* SELECT "Install..." (disabled w/o source) */
+static lv_obj_t * btn_install_confirm;/* CONFIRM "Install"  (disabled w/o source) */
 
 /*---- Cursor + keyboard focus group --------------------------------------*/
 
@@ -259,6 +261,30 @@ static lv_obj_t * make_button(lv_obj_t * parent, const char * text, bool primary
 	lv_obj_set_style_pad_all(b, 10, 0);
 	add_focusable(b);
 	return b;
+}
+
+/* Enable/disable a button. A disabled button is skipped by the indev layer
+ * (no mouse click, no ENTER) and is drawn with insensitive colours, so the
+ * user immediately sees that the action is unavailable (e.g. no source
+ * image discovered). The label is the button's first child. */
+static void set_button_enabled(lv_obj_t * b, bool enabled)
+{
+	if(b == NULL) return;
+	lv_obj_t * l = lv_obj_get_child(b, 0);
+	if(enabled) {
+		lv_obj_clear_state(b, LV_STATE_DISABLED);
+		/* Restore the normal look: accent fill for primary, hover bg otherwise.
+		 * The theme re-applies base styles; we just undo the insensitive
+		 * tint set below. */
+		lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+		if(l != NULL) lv_obj_set_style_text_opa(l, LV_OPA_COVER, 0);
+	} else {
+		lv_obj_add_state(b, LV_STATE_DISABLED);
+		/* Dim the whole button (bg + label) to the insensitive grey. */
+		lv_obj_set_style_bg_color(b, YARU_HOVER, 0);
+		lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+		if(l != NULL) lv_obj_set_style_text_color(l, YARU_FG_INSENSITIVE, 0);
+	}
 }
 
 static lv_obj_t * make_icon(lv_obj_t * parent, const lv_image_dsc_t * img)
@@ -449,6 +475,22 @@ static void ev_write_cancel(lv_event_t * e)
 
 void app_start_write(void)
 {
+	/* Hard guard: never enter the WRITING screen without a source image.
+	 * (The Install buttons are also disabled when no source is found, so this
+	 * is a belt-and-braces backstop - e.g. if a screen is reached via a test
+	 * hook or a stale button state.) Without it the WRITING screen would show
+	 * "Preparing..." forever with no writer thread and no working Cancel. */
+	if(!g_source_found) {
+		snprintf(g_write_err, sizeof(g_write_err),
+			 "No installation image found. Place a Core image "
+			 "(*.img or *.img.xz) in /images/ on the install media "
+			 "and restart.");
+		if(g_error_detail != NULL)
+			lv_label_set_text(g_error_detail, g_write_err);
+		app_goto(SCREEN_ERROR);
+		return;
+	}
+
 	app_goto(SCREEN_WRITING);
 
 	/* Kick off the write on a worker thread (LVGL is single-threaded; the
@@ -764,6 +806,10 @@ static void build_select(void)
 
 	lv_obj_t * install = make_button(btns, "Install…", true);
 	lv_obj_add_event_cb(install, ev_goto_confirm, LV_EVENT_CLICKED, NULL);
+	btn_install_select = install;
+	/* No source image discovered -> the install cannot proceed; disable the
+	 * button so the user sees it is unavailable (indev skips disabled objs). */
+	set_button_enabled(install, g_source_found);
 
 }
 
@@ -846,6 +892,9 @@ static void build_confirm(void)
 	lv_obj_set_style_bg_color(go, YARU_DESTRUCTIVE, 0);
 	lv_obj_set_style_text_color(lv_obj_get_child(go, 0), YARU_ACCENT_FG, 0);
 	lv_obj_add_event_cb(go, ev_goto_writing, LV_EVENT_CLICKED, NULL);
+	btn_install_confirm = go;
+	/* Same guard as SELECT: no source -> cannot install. */
+	set_button_enabled(go, g_source_found);
 }
 
 static void build_writing(void)

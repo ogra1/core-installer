@@ -15,7 +15,7 @@
 #     --kernel PATH     kernel image (default: /boot/vmlinuz-<CORE_KVER or
 #                       uname -r>)
 #     --image PATH      Core image (.img/.img.xz) to place in /images/
-#                       (optional; can be added later by mounting p2)
+#                       (REQUIRED - the stick is useless without a source)
 #     --size MiB        total image size (default: 4096)
 #     --out PATH        output image (default: build/core-installer-stick.img)
 #
@@ -48,6 +48,22 @@ done
 
 [[ $EUID -eq 0 ]] || { echo "FATAL: must run as root (loop mounts)" >&2; exit 1; }
 [[ -f "$INITRD" ]] || { echo "FATAL: initrd not found: $INITRD (run scripts/build.sh first)" >&2; exit 1; }
+
+# A source image is REQUIRED: a stick with an empty /images/ cannot install
+# anything (the installer would just show "no installation image found").
+# Fail early rather than building a useless stick.
+if [[ -z "$IMAGE" ]]; then
+    echo "FATAL: --image PATH is required (the Core image to install)." >&2
+    echo "       Download one from https://cdimage.ubuntu.com/ubuntu-core/" >&2
+    echo "       e.g.:  --image ubuntu-core-24.pc+24-amd64.img.xz" >&2
+    exit 1
+fi
+[[ -f "$IMAGE" ]] || { echo "FATAL: --image not found: $IMAGE" >&2; exit 1; }
+case "$IMAGE" in
+    *.img|*.img.xz) ;;
+    *) echo "WARNING: --image '$IMAGE' does not end in .img or .img.xz;" >&2
+       echo "         the installer only auto-discovers *.img / *.img.xz." >&2 ;;
+esac
 
 # Default kernel: prefer the CORE_KVER tree's image, else running kernel.
 if [[ -z "$KERNEL" ]]; then
@@ -150,19 +166,11 @@ echo "==> copying kernel + initrd to ESP /boot/"
 cp "$KERNEL" "$MNT_ESP/boot/vmlinuz"
 cp "$INITRD" "$MNT_ESP/boot/initrd.img"
 
-#---- 6. /images/ on the data partition + optional source image ------------
+#---- 6. /images/ on the data partition + the source image -----------------
 echo "==> preparing /images/ on data partition"
 mkdir -p "$MNT_DATA/images"
-if [[ -n "$IMAGE" ]]; then
-    [[ -f "$IMAGE" ]] || { echo "FATAL: --image not found: $IMAGE" >&2; exit 1; }
-    echo "    copying $IMAGE -> /images/"
-    cp "$IMAGE" "$MNT_DATA/images/"
-fi
-# A README so the partition isn't empty and the purpose is clear.
-cat > "$MNT_DATA/images/README.txt" <<EOF
-Place Ubuntu Core disk images (*.img or *.img.xz) in this directory.
-The installer auto-discovers the first image found here.
-EOF
+echo "    copying $IMAGE -> /images/"
+cp "$IMAGE" "$MNT_DATA/images/"
 
 sync
 umount "$MNT_ESP"
