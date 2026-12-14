@@ -15,6 +15,17 @@ data partition) that boots via UEFI — including with Secure Boot enabled
 (Ubuntu's pre-signed shim + signed GRUB, zero custom signing) — and
 carries the Core image to install on its data partition.
 
+## Screenshots
+<img width="2794" height="1754" alt="image" src="https://github.com/user-attachments/assets/112f90f5-cda1-4b28-98fa-897d0c6933db" />
+<img width="2794" height="1754" alt="image" src="https://github.com/user-attachments/assets/6ab38340-d11e-40bf-8205-a125caf102c1" />
+<img width="2794" height="1754" alt="image" src="https://github.com/user-attachments/assets/97500fe5-667d-4ef0-8e9b-1da3776d30b1" />
+<img width="2794" height="1754" alt="image" src="https://github.com/user-attachments/assets/2806213c-dee8-4b36-8988-ea455613f089" />
+<img width="2794" height="1754" alt="image" src="https://github.com/user-attachments/assets/e33c4a57-8f81-4ed0-8400-63d054a05a5b" />
+
+
+
+
+
 ## Status
 
 **v1** — feature-complete and pre-production-clean (2026-12-14).
