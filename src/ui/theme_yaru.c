@@ -131,8 +131,16 @@ static void yaru_apply_cb(lv_theme_t * theme, lv_obj_t * obj)
 		lv_obj_add_style(obj, &style_label, 0);
 	}
 
-	/* Scrollbars: Yaru styling (see styles_init). Needed because this apply cb
-	 * replaces the default theme's, which would otherwise style the part. */
+	/* NOTE: the scrollbar style is NOT applied here globally. LVGL containers
+	 * are scrollable-by-default, and several dialogs have incidental overflow
+	 * (e.g. the CONFIRM row layout), so a global LV_PART_SCROLLBAR style made
+	 * those render a stray scrollbar. Only objects that are meant to scroll get
+	 * it, via theme_yaru_style_scrollbar() (called by the disk list). */
+}
+
+void theme_yaru_style_scrollbar(lv_obj_t * obj)
+{
+	if(obj == NULL) return;
 	lv_obj_add_style(obj, &style_scrollbar, LV_PART_SCROLLBAR);
 	lv_obj_add_style(obj, &style_scrollbar_scrolled,
 			 LV_PART_SCROLLBAR | LV_STATE_SCROLLED);

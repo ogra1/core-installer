@@ -1074,6 +1074,14 @@ static void build_select(void)
 	 * overflow; AUTO stays hidden until it is relevant.) ev_disk_row_focused()
 	 * scrolls the focused row into view, so keyboard navigation reveals it. */
 	lv_obj_set_scrollbar_mode(disks, LV_SCROLLBAR_MODE_AUTO);
+	/* Yaru scrollbar styling - applied to THIS list only (not globally; see
+	 * theme_yaru.c). Reserve a right gutter (pad_right on the list's MAIN
+	 * part) so the rows stop short of the scrollbar: the scrollbar then sits
+	 * BESIDE the list instead of on top of the rows' right edge. The gutter
+	 * (scrollbar width 6 + its 4px pad each side = 14) matches the styled
+	 * scrollbar's footprint. */
+	theme_yaru_style_scrollbar(disks);
+	lv_obj_set_style_pad_right(disks, 14, LV_PART_MAIN);
 	g_disk_list = disks;
 
 	/* Hide the install stick from the target list. In the appliance initrd

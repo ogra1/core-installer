@@ -48,4 +48,13 @@ LV_FONT_DECLARE(lv_font_ubuntu_L_48)
  */
 void theme_yaru_init(lv_display_t * disp);
 
+/**
+ * Apply the Yaru scrollbar styling to a specific scrollable object's
+ * LV_PART_SCROLLBAR (and its SCROLLED state). Call this ONLY on objects that
+ * are meant to scroll (e.g. the disk list) - do NOT apply it globally, or
+ * every scrollable-by-default container with incidental overflow (e.g. the
+ * CONFIRM dialog's row layout) would render a stray scrollbar.
+ */
+void theme_yaru_style_scrollbar(lv_obj_t * obj);
+
 #endif /*THEME_YARU_H*/
