@@ -219,11 +219,13 @@ static lv_obj_t * make_separator(lv_obj_t * parent)
  * buttons) is indented so the text lines up just past the logo's right edge. */
 static lv_obj_t * make_dialog_header(lv_obj_t * card, const char * title)
 {
-	/* Ubuntu logo: the FULL original portrait logo (924x1584, ratio 0.583),
-	 * scaled to 32px wide (the old icon's width) -> 32x55, aspect ratio intact.
-	 * The card has pad_top=28 and a 1px border; translate_y=-30 cancels the
-	 * padding AND lifts the logo 2px higher so its top covers the card's border
-	 * line (otherwise a 1-2px dark line shows above the logo). */
+	/* Ubuntu logo: pre-rendered from assets/ubuntu_logo.svg (the vector source)
+	 * at EXACTLY the display size (32x55), so LVGL draws it 1:1 with no runtime
+	 * downscale - the old large raster shrunken at draw time made the circles
+	 * of friends look ragged. The card has pad_top=28 and a 1px border;
+	 * translate_y=-30 cancels the padding AND lifts the logo 2px higher so its
+	 * top covers the card's border line (otherwise a 1-2px dark line shows
+	 * above the logo). */
 	lv_obj_t * logo = make_icon(card, &img_ubuntu_logo);
 	lv_obj_set_size(logo, 32, 55);
 	lv_image_set_align(logo, LV_IMAGE_ALIGN_STRETCH);
