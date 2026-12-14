@@ -2,12 +2,14 @@
 # build-image.sh - assemble the bootable Ubuntu Core install stick (M6).
 #
 # Produces a raw GPT disk image (DESIGN.md section 2):
-#   p1: ESP,  FAT32, 64 MiB  - GRUB EFI + /boot/vmlinuz + /boot/initrd.img
+#   p1: ESP,  FAT32, 64 MiB  - shim + signed GRUB + /boot/vmlinuz + initrd
 #   p2: data, EXT4, rest     - /images/<core-image>.img[.xz]  (the source)
 #
-# UEFI-only (decision C). GRUB boots the kernel + our dracut appliance
-# initrd; the initrd's /init (core-installer) then mount-scans for the
-# source image under /images/ on the data partition (decision A).
+# UEFI-only (decision C) and SECURE-BOOT capable: the ESP carries Ubuntu's
+# pre-signed shim + signed GRUB (no custom signing, no MOK enrollment), with
+# our config at the hardwired EFI/ubuntu/grub.cfg. GRUB boots the kernel +
+# our dracut appliance initrd; the initrd's /init (core-installer) then
+# mount-scans for the source image under /images/ (decision A).
 #
 # Usage:
 #   scripts/build-image.sh [options]
@@ -21,7 +23,7 @@
 #     --out PATH        output image (default: build/core-installer-stick.img)
 #
 # Requires (all in Ubuntu 26.04 archive): sgdisk dosfstools e2fsprogs
-# mtools grub-efi-amd64-bin. Run as root (loop mounts + mkfs).
+# mtools shim-signed grub-efi-amd64-signed. Run as root (loop mounts + mkfs).
 
 set -euo pipefail
 
@@ -108,8 +110,21 @@ if [[ -z "$KERNEL" ]]; then
 fi
 [[ -n "$KERNEL" && -f "$KERNEL" ]] || { echo "FATAL: kernel not found (set --kernel or CORE_KVER)" >&2; exit 1; }
 
-GRUB_EFI_DIR="/usr/lib/grub/x86_64-efi"
-[[ -d "$GRUB_EFI_DIR" ]] || { echo "FATAL: $GRUB_EFI_DIR missing (install grub-efi-amd64-bin)" >&2; exit 1; }
+# Secure Boot: we use Ubuntu's PRE-SIGNED shim + signed GRUB (no custom
+# signing, no MOK enrollment). shimx64.efi.signed.latest is signed by
+# Microsoft+Canonical (trusted in every UEFI firmware db); the signed
+# grubx64.efi is signed by Canonical. The signed GRUB looks for its config
+# at the HARDWIRED path EFI/ubuntu/grub.cfg on the ESP.
+SHIM_EFI="/usr/lib/shim/shimx64.efi.signed.latest"
+SIGNED_GRUB_EFI="/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
+[[ -f "$SHIM_EFI" ]] || {
+    echo "FATAL: signed shim not found: $SHIM_EFI" >&2
+    echo "       Install it: sudo apt install shim-signed" >&2
+    exit 1; }
+[[ -f "$SIGNED_GRUB_EFI" ]] || {
+    echo "FATAL: signed GRUB not found: $SIGNED_GRUB_EFI" >&2
+    echo "       Install it: sudo apt install grub-efi-amd64-signed" >&2
+    exit 1; }
 
 WORK="$(mktemp -d /tmp/coreinst-stick.XXXXXX)"
 MNT_ESP="$WORK/esp"
@@ -200,20 +215,25 @@ mkdir -p "$MNT_ESP" "$MNT_DATA"
 mount "$P1" "$MNT_ESP"
 mount "$P2" "$MNT_DATA"
 
-#---- 3. grub.cfg + GRUB EFI bootloader -----------------------------------
-# GRUB loads its config from $prefix/grub.cfg AFTER its modules (incl.
-# `normal`, which provides `menuentry`) are loaded. We set the prefix to the
-# ESP's /boot/grub via grub-mkimage -p. NOTE: do NOT use grub-mkimage -c
-# (early config) for the menu - the early config runs before `normal` is
-# loaded, so `menuentry` is undefined and the menu fails to parse.
-# The ESP is always gpt1 in our stick layout, so (hd0,gpt1) is a safe prefix.
-echo "==> writing grub.cfg"
-mkdir -p "$MNT_ESP/EFI/BOOT" "$MNT_ESP/boot" "$MNT_ESP/boot/grub"
+#---- 3. Secure Boot bootloader (shim + signed GRUB) + grub.cfg -----------
+# Layout (matches Ubuntu's own secure-boot removable media):
+#   EFI/BOOT/BOOTX64.EFI   = signed shim (firmware trusts it via MS CA)
+#   EFI/ubuntu/grubx64.efi = signed GRUB (shim trusts it via Canonical CA)
+#   EFI/BOOT/grubx64.efi   = signed GRUB too (shim's removable-media
+#                            fallback looks here; omitting it causes a
+#                            "Failed to open \EFI\BOOT\grubx64.efi" loop)
+#   EFI/ubuntu/grub.cfg    = OUR config. The signed GRUB has NO built-in
+#                            prefix; it looks for its config at the
+#                            HARDWIRED path EFI/ubuntu/grub.cfg. (This is
+#                            why a custom grub-mkimage GRUB was unnecessary.)
+# Do NOT place fbx64.efi/mmx64.efi next to the shim: shim would pick the
+# fallback loader (alphabetical) instead of the real GRUB -> reset loop.
+echo "==> writing EFI/ubuntu/grub.cfg"
+mkdir -p "$MNT_ESP/EFI/BOOT" "$MNT_ESP/EFI/ubuntu" "$MNT_ESP/boot"
 # No menu: boot straight into the installer. timeout=0 makes GRUB execute
 # the default entry immediately without displaying/waiting on a menu. The
-# serial-console entry is kept as a fallback (reachable by holding ESC or by
-# editing the config) for headless/debug boots.
-cat > "$MNT_ESP/boot/grub/grub.cfg" <<EOF
+# serial-console entry is kept as a fallback for headless/debug boots.
+cat > "$MNT_ESP/EFI/ubuntu/grub.cfg" <<EOF
 set timeout=0
 set default=0
 
@@ -228,17 +248,10 @@ menuentry "Install Ubuntu Core (serial console)" {
 }
 EOF
 
-echo "==> building GRUB EFI bootloader (grub-mkimage, prefix -> ESP /boot/grub)"
-# NOTE: GRUB's ext2 module is the ext2/3/4 driver (there is no separate ext4
-# module). -m moddep.lst lets GRUB resolve module dependencies.
-GRUB_MODULES="part_gpt part_msdos fat ext2 linux normal search search_fs_uuid search_label configfile loadenv echo"
-grub-mkimage -O x86_64-efi \
-    -d "$GRUB_EFI_DIR" \
-    -m "$GRUB_EFI_DIR/moddep.lst" \
-    -p '(hd0,gpt1)/boot/grub' \
-    -o "$WORK/BOOTX64.EFI" \
-    $GRUB_MODULES
-cp "$WORK/BOOTX64.EFI" "$MNT_ESP/EFI/BOOT/BOOTX64.EFI"
+echo "==> installing signed shim + signed GRUB (Secure Boot, no enrollment)"
+cp "$SHIM_EFI"       "$MNT_ESP/EFI/BOOT/BOOTX64.EFI"
+cp "$SIGNED_GRUB_EFI" "$MNT_ESP/EFI/ubuntu/grubx64.efi"
+cp "$SIGNED_GRUB_EFI" "$MNT_ESP/EFI/BOOT/grubx64.efi"
 
 #---- 4. kernel + initrd onto the ESP -------------------------------------
 echo "==> copying kernel + initrd to ESP /boot/"
@@ -256,12 +269,14 @@ umount "$MNT_ESP"
 umount "$MNT_DATA"
 
 echo "==> done: $OUT ($(du -h "$OUT" | cut -f1))"
-echo "    Boot in QEMU/OVMF (UEFI) with:"
-echo "      qemu-system-x86_64 -enable-kvm -m 1024 -smp 2 \\"
-echo "        -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \\"
-echo "        -drive if=pflash,format=raw,file=OVMF_VARS.fd \\"
+echo "    Boot in QEMU/OVMF (UEFI, Secure Boot) with:"
+echo "      qemu-system-x86_64 -enable-kvm -m 1024 -smp 2 -machine q35 \\"
+echo "        -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \\"
+echo "        -drive if=pflash,format=raw,file=OVMF_VARS.ms.fd \\"
 echo "        -drive file=$OUT,format=raw,if=virtio \\"
 echo "        -device virtio-gpu-pci,xres=1280,yres=800 \\"
 echo "        -device virtio-keyboard-pci -device virtio-tablet-pci \\"
 echo "        -vga none -display vnc=:1"
-echo "    (OVMF_VARS.fd = a writable copy of /usr/share/OVMF/OVMF_VARS_4M.fd)"
+echo "    NOTE: use the .ms.fd OVMF_VARS (Microsoft CA enrolled) so Secure"
+echo "    Boot trusts the shim; plain OVMF_VARS_4M.fd will NOT boot it."
+echo "    (OVMF_VARS.ms.fd = a writable copy of /usr/share/OVMF/OVMF_VARS_4M.ms.fd)"
