@@ -143,61 +143,86 @@ uint64_t core_xz_total(const core_xz_stream_t * s)
  * liblzma's own stream- and block-header decoders (no hand-rolled parsing).
  * Returns the size in bytes, or 0 if it cannot be determined (the compressor
  * did not store it, or this is not a readable single-block xz). */
+/* Largest tail window (bytes) we read to locate the Index chunk. The Index
+ * holds one record per Block; a few MiB covers images with tens of thousands of
+ * blocks. If the Index is larger than this we give up (return 0) rather than
+ * read the whole file. */
+#define XZ_INDEX_WINDOW (4u * 1024 * 1024)
+/* Cap on the memory liblzma may use to decode the Index. */
+#define XZ_INDEX_MEMLIMIT (64u * 1024 * 1024)
+
 uint64_t core_xz_uncompressed_size(const char * path)
 {
 	if(path == NULL) return 0;
+
 	FILE * f = fopen(path, "rb");
 	if(f == NULL) return 0;
-
-	/* Read enough for the stream header + first Block header. */
-	uint8_t buf[128];
-	size_t n = fread(buf, 1, sizeof(buf), f);
-	fclose(f);
-	if(n < LZMA_STREAM_HEADER_SIZE) return 0;
-
-	static const uint8_t magic[6] = { 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00 };
-	if(memcmp(buf, magic, 6) != 0) return 0;
-
-	/* Decode the stream header to get the integrity-check type (the Block
-	 * header decoder needs it). */
-	lzma_stream_flags sflags;
-	memset(&sflags, 0, sizeof(sflags));
-	if(lzma_stream_header_decode(&sflags, buf) != LZMA_OK) return 0;
-
-	/* The first Block header begins right after the stream header. Its
-	 * first byte encodes the header size (0x00 would mean Index, not a
-	 * Block). */
-	size_t off = LZMA_STREAM_HEADER_SIZE;
-	if(off >= n) return 0;
-	uint8_t first = buf[off];
-	if(first == 0x00) return 0; /* Index/stop, not a Block */
-
-	uint32_t header_size = lzma_block_header_size_decode(first);
-	if(off + header_size > n) return 0; /* truncated */
-
-	lzma_block block;
-	memset(&block, 0, sizeof(block));
-	block.header_size = header_size;
-	block.check = sflags.check;
-	/* The filters array must have LZMA_FILTERS_MAX + 1 elements (five);
-	 * a smaller array makes lzma_block_header_decode fail with
-	 * LZMA_PROG_ERROR. Mark every slot unused (LZMA_VLI_UNKNOWN). */
-	lzma_filter filters[LZMA_FILTERS_MAX + 1];
-	for(size_t i = 0; i <= LZMA_FILTERS_MAX; i++) {
-		filters[i].id = LZMA_VLI_UNKNOWN;
-		filters[i].options = NULL;
-	}
-	block.filters = filters;
-
-	if(lzma_block_header_decode(&block, NULL, buf + off) != LZMA_OK) {
+	if(fseek(f, 0, SEEK_END) != 0) {
+		fclose(f);
 		return 0;
 	}
+	long file_size = ftell(f);
+	fclose(f);
+	if(file_size < (long)LZMA_STREAM_HEADER_SIZE) return 0;
 
-	/* uncompressed_size is LZMA_VLI_UNKNOWN (UINT64_MAX) when the
-	 * compressor did not store it. */
-	uint64_t u = block.uncompressed_size;
-	if(u == LZMA_VLI_UNKNOWN) return 0;
-	return u;
+	/* Read only the tail window: the Index chunk lives just before the
+	 * 12-byte Stream Footer at the end of the file. */
+	long win_start = (file_size > (long)XZ_INDEX_WINDOW) ?
+		file_size - (long)XZ_INDEX_WINDOW : 0;
+	long win_len = file_size - win_start;
+
+	uint8_t * buf = malloc((size_t)win_len);
+	if(buf == NULL) return 0;
+
+	f = fopen(path, "rb");
+	if(f == NULL) {
+		free(buf);
+		return 0;
+	}
+	if(fseek(f, win_start, SEEK_SET) != 0 ||
+	   fread(buf, 1, (size_t)win_len, f) != (size_t)win_len) {
+		fclose(f);
+		free(buf);
+		return 0;
+	}
+	fclose(f);
+
+	/* Verify the xz magic at the very start of the file (only when our
+	 * window includes offset 0; otherwise trust the extension/caller). */
+	if(win_start == 0) {
+		static const uint8_t magic[6] =
+			{ 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00 };
+		if(memcmp(buf, magic, 6) != 0) {
+			free(buf);
+			return 0;
+		}
+	}
+
+	/* The Index chunk is the last chunk before the 12-byte Stream Footer
+	 * and begins with a 0x00 byte (the Index Chunk Type Indicator). Scan
+	 * backward for a 0x00 and let lzma_index_buffer_decode validate each
+	 * candidate (it rejects anything that is not a real Index). */
+	uint64_t result = 0;
+	for(long p = win_len - 12 - 1; p >= 0; p--) {
+		if(buf[p] != 0x00) continue;
+
+		lzma_index * idx = NULL;
+		uint64_t memlimit = XZ_INDEX_MEMLIMIT;
+		size_t pos = (size_t)p;
+		lzma_ret r = lzma_index_buffer_decode(&idx, &memlimit, NULL,
+						      buf, &pos,
+						      (size_t)win_len);
+		if(r == LZMA_OK && idx != NULL) {
+			lzma_vli u = lzma_index_uncompressed_size(idx);
+			if(u != LZMA_VLI_UNKNOWN) result = (uint64_t)u;
+			lzma_index_end(idx, NULL);
+			break;
+		}
+		if(idx != NULL) lzma_index_end(idx, NULL);
+	}
+
+	free(buf);
+	return result;
 }
 
 bool core_xz_is_xz_file(const char * path)
