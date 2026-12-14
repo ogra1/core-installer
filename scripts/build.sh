@@ -112,13 +112,17 @@ btrfs crypt dm lvm mdraid multipath overlayroot overlayfs nvdimm \
 qemu qemu-net iscsi fcoe lbpm fips capslock virtiofs bcache resume \
 lunmask rootfs-block usrmount dracut-systemd shutdown console-setup"
 
+# NOTE: `grep -vE` exits 1 when it filters out ALL lines (dracut's only
+# output here is often the benign "depends on ... can't be installed"
+# warnings). Under `set -euo pipefail` that would abort the script even
+# though dracut succeeded, so append `|| true` to the filter.
 CORE_INSTALLER_BIN="$BIN" \
 dracut --no-hostonly --force \
     --add-drivers "$DRIVERS" \
     --add z-core-installer \
     --omit "$OMIT" \
     --kver "$KVER" \
-    "$OUT" 2>&1 | grep -vE "depends on|can't be installed|cannot be" | tail -5
+    "$OUT" 2>&1 | { grep -vE "depends on|can't be installed|cannot be" || true; } | tail -5
 
 [[ -f "$OUT" ]] || { echo "FATAL: dracut produced no $OUT" >&2; exit 1; }
 echo "==> initrd: $OUT ($(du -h "$OUT" | cut -f1))"
