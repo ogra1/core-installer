@@ -327,26 +327,38 @@ static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk)
 	lv_obj_set_style_bg_color(row, lv_color_lighten(YARU_HOVER, 60), LV_STATE_CHECKED);
 	lv_obj_set_style_border_width(row, 0, 0);
 	lv_obj_set_style_radius(row, 6, 0);
+	/* Generous horizontal padding: the row's rounded corners (radius 6)
+	 * clip children drawn right at the content edge, which cut off the
+	 * left of the disk icon at a tight pad. 14px clears the clip and
+	 * matches Yaru list-row spacing. */
 	lv_obj_set_style_pad_all(row, 10, 0);
+	lv_obj_set_style_pad_left(row, 14, 0);
+	lv_obj_set_style_pad_right(row, 14, 0);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START,
 			      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(row, 10, 0); /* gap between icon and text */
 	lv_obj_set_clickable(row, true);
 
-	make_icon(row, &img_drive_harddisk_symbolic_24);
+	/* Icon: fixed 24x24. */
+	lv_obj_t * icon = make_icon(row, &img_drive_harddisk_symbolic_24);
+	lv_obj_set_size(icon, 24, 24);
+
 	char sizebuf[32];
 	core_fmt_size(disk->bytes, sizebuf, sizeof(sizebuf));
 	char buf[256];
 	if(disk->model[0] != '\0') {
-		snprintf(buf, sizeof(buf), "  %s  ·  %s  ·  %s",
+		snprintf(buf, sizeof(buf), "%s  ·  %s  ·  %s",
 			 disk->path, disk->model, sizebuf);
 	} else {
-		snprintf(buf, sizeof(buf), "  %s  ·  %s", disk->path, sizebuf);
+		snprintf(buf, sizeof(buf), "%s  ·  %s", disk->path, sizebuf);
 	}
 	lv_obj_t * label = make_label(row, buf, &lv_font_ubuntu_R_14, YARU_FG);
-	/* Long model names must not push the row wider than the list. */
+	/* Long model names must not push the row wider than the list. flex_grow
+	 * lets the label take the remaining width (LV_PCT(100) over-claimed and
+	 * squeezed the icon). */
 	lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
-	lv_obj_set_width(label, LV_PCT(100));
+	lv_obj_set_style_flex_grow(label, 1, 0);
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
 
 	lv_obj_add_event_cb(row, ev_disk_row_clicked, LV_EVENT_CLICKED, NULL);
