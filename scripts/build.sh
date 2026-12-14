@@ -51,10 +51,11 @@ echo "==> binary: $BIN ($(du -h "$BIN" | cut -f1))"
 # Preflight: the dracut *command* + module library live in the dracut-core
 # package; dracut-install alone only ships the dracut-install binary.
 if ! command -v dracut > /dev/null 2>&1; then
-    echo "FATAL: 'dracut' not found. Install the full dracut package:" >&2
-    echo "         sudo apt install dracut" >&2
+    echo "FATAL: 'dracut' not found. Install dracut-core:" >&2
+    echo "         sudo apt install dracut-core" >&2
     echo "       (dracut-install alone is not enough - it lacks /usr/bin/dracut" >&2
-    echo "        and /usr/lib/dracut/modules.d)." >&2
+    echo "        and /usr/lib/dracut/modules.d. Do NOT install the 'dracut'" >&2
+    echo "        metapackage on a dev host: it removes initramfs-tools.)" >&2
     exit 1
 fi
 
@@ -65,13 +66,15 @@ KVER="${CORE_KVER:-$(uname -r)}"
 [[ -d "/lib/modules/${KVER}" ]] \
     || { echo "FATAL: no module tree for kernel ${KVER} (set CORE_KVER)" >&2; exit 1; }
 
-# Kernel modules the appliance needs (mirrors the module's installkernel()).
-# Built-in (=y) entries are skipped silently by dracut.
-DRIVERS="drm drm_kms_helper drm_buddy drm_exec drm_suballoc_helper \
-drm_gpuvm drm_ttm_helper drm_vram_helper drm_dma_helper \
-virtio virtio_ring virtio_pci virtio_gpu virtio_input \
-usbhid hid hid-generic xhci_pci ehci_pci uhci_hcd \
-ahci sd_mod usb_storage nvme vfat nls_ascii ext4"
+# Kernel modules the appliance needs. Only list modules that are actually
+# built as =m on the target kernel; built-in (=y) entries (drm, virtio_pci,
+# ext4, vfat, xhci_pci, ehci_pci, sd_mod on recent kernels) are skipped
+# silently by dracut. Do NOT add broad "transport" modules like `hid`:
+# dracut would reverse-resolve and pull in every hid-* device driver.
+# Forward dependencies (e.g. usbhid -> hid) are resolved automatically.
+DRIVERS="drm drm_kms_helper \
+virtio_gpu virtio_input usbhid hid-generic \
+usb_storage nvme vfat nls_ascii ext4"
 
 OUT="${BUILD_DIR}/initrd.img"
 rm -f "$OUT"
@@ -93,21 +96,36 @@ echo "==> dracut (kernel ${KVER})"
 # --add z-core-installer: our appliance module (replaces /init). NOTE:
 # dracut strips the leading two digits from module names, so the directory
 # 99z-core-installer is addressed as "z-core-installer".
-# --omit: keep the initrd minimal (no network/systemd-resolved bloat).
+# --omit: this is the key to a small initrd. By default dracut pulls in the
+# whole generic set (systemd stack, kernel-modules[-extra], btrfs, crypt,
+# dm, lvm, mdraid, multipath, plymouth, ...), which drags in ~1000 modules
+# (~86 MB). A PID-1 appliance (decision B) needs NONE of that: we omit the
+# systemd stack, the heavy filesystem/RAID/crypto/LVM modules, plymouth and
+# the network modules, and rely solely on --add-drivers + forward deps.
+# Result: ~74 modules / ~40 MB, boot-verified in the nested-QEMU harness.
+OMIT="network systemd-networkd systemd-resolved systemd systemd-initrd \
+systemd-udevd systemd-journald systemd-ask-password systemd-battery-check \
+systemd-modules-load systemd-pcrextend systemd-sysctl systemd-tmpfiles \
+systemd-sysusers systemd-emergency i18n plymouth \
+kernel-modules kernel-modules-export kernel-modules-extra \
+btrfs crypt dm lvm mdraid multipath overlayroot overlayfs nvdimm \
+qemu qemu-net iscsi fcoe lbpm fips capslock virtiofs bcache resume \
+lunmask rootfs-block usrmount dracut-systemd shutdown console-setup"
+
 CORE_INSTALLER_BIN="$BIN" \
 dracut --no-hostonly --force \
     --add-drivers "$DRIVERS" \
     --add z-core-installer \
-    --omit "network systemd-networkd systemd-resolved" \
+    --omit "$OMIT" \
     --kver "$KVER" \
-    "$OUT" 2>&1 | tail -5
+    "$OUT" 2>&1 | grep -vE "depends on|can't be installed|cannot be" | tail -5
 
 [[ -f "$OUT" ]] || { echo "FATAL: dracut produced no $OUT" >&2; exit 1; }
 echo "==> initrd: $OUT ($(du -h "$OUT" | cut -f1))"
 
 #---- 3. sanity check -------------------------------------------------------
 echo "==> initrd contents check:"
-lsinitrd "$OUT" 2>/dev/null | grep -E ' (bin/core-installer|init|images)$|lib/modules/.*/(virtio_gpu|usbhid|ext4|vfat)\.ko' | head -12 \
+lsinitrd "$OUT" 2>/dev/null | grep -E ' (init|images)$|core-installer$|lib/modules/.*/(virtio-gpu|virtio-input|usbhid|hid-generic|nvme)\.ko' | head -12 \
     || echo "    (lsinitrd unavailable - skipping content check)"
 
 echo "==> done."

@@ -32,14 +32,14 @@ depends() {
 # the nested-QEMU harness. Modules that are built into the kernel (=y) are
 # silently skipped by instmods (-o), so the list is safe across kernels.
 installkernel() {
+    # Only =m modules; built-in (=y) entries are skipped by instmods. Do NOT
+    # add broad transport modules like `hid` - dracut would reverse-resolve
+    # and pull in every hid-* device driver (~150 modules). Forward deps
+    # (usbhid -> hid) are resolved automatically.
     hostonly='' instmods \
-        drm drm_kms_helper drm_buddy drm_exec drm_suballoc_helper \
-        drm_gpuvm drm_ttm_helper drm_vram_helper drm_dma_helper \
-        virtio virtio_ring virtio_pci virtio_gpu \
-        virtio_input \
-        usbhid hid hid-generic \
-        xhci_pci ehci_pci uhci_hcd \
-        ahci sd_mod usb_storage nvme \
+        drm drm_kms_helper \
+        virtio_gpu virtio_input usbhid hid-generic \
+        usb_storage nvme \
         vfat nls_ascii ext4
     return 0
 }
