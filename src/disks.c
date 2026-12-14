@@ -341,10 +341,16 @@ char * core_fmt_size(uint64_t bytes, char * buf, size_t buflen)
 	 } else {
 			snprintf(buf, buflen, "%.0f GB", (double)bytes / 1e9);
 		}
-	} else if(bytes >= 1000ULL * 1000ULL) {
+	} else if(bytes >= 999500ULL) {
+		/* >= ~1000 KB rounds to 1.0 MB; use the MB tier to avoid a
+		 * "1000 KB" display. */
 		snprintf(buf, buflen, "%.1f MB", (double)bytes / 1e6);
+	} else if(bytes >= 1000ULL) {
+		/* Sub-MB sizes (e.g. a highly-compressed xz) must not round to
+		 * "0 MB" — show KB instead. */
+		snprintf(buf, buflen, "%.0f KB", (double)bytes / 1e3);
 	} else {
-		snprintf(buf, buflen, "%llu MB", (unsigned long long)(bytes / (1000ULL * 1000ULL)));
+		snprintf(buf, buflen, "%llu B", (unsigned long long)bytes);
 	}
 	return buf;
 }

@@ -37,10 +37,22 @@ static const char * source_line(void)
 		snprintf(buf, sizeof(buf), "Source: no installation image found");
 		return buf;
 	}
-	char sizebuf[32];
-	core_fmt_size(g_source.bytes, sizebuf, sizeof(sizebuf));
-	snprintf(buf, sizeof(buf), "Source: %s (%s%s)", g_source.name, sizebuf,
-		 g_source.is_xz ? ", xz" : "");
+	/* Show the DECOMPRESSED size as the primary figure (that is what must
+	 * fit on the target disk and what gets written). For xz, also show the
+	 * compressed (on-stick) size in parentheses. */
+	char usize[32], csize[32];
+	uint64_t uncompressed = g_source.uncompressed_bytes ?
+		g_source.uncompressed_bytes : g_source.bytes;
+	core_fmt_size(uncompressed, usize, sizeof(usize));
+	if(g_source.is_xz && g_source.uncompressed_bytes &&
+	   g_source.uncompressed_bytes != g_source.bytes) {
+		core_fmt_size(g_source.bytes, csize, sizeof(csize));
+		snprintf(buf, sizeof(buf), "Source: %s (%s, %s compressed)",
+			 g_source.name, usize, csize);
+	} else {
+		snprintf(buf, sizeof(buf), "Source: %s (%s)", g_source.name,
+			 usize);
+	}
 	return buf;
 }
 
