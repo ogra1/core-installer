@@ -34,17 +34,30 @@ SIZE_MIB=4096
 OUT="${BUILD_DIR}/core-installer-stick.img"
 DATA_LABEL="COREDATA"
 ESP_LABEL="COREESP"
+NO_BUILD=0
+INITRD_EXPLICIT=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --initrd) INITRD="$2"; shift 2 ;;
-        --kernel) KERNEL="$2"; shift 2 ;;
-        --image)  IMAGE="$2"; shift 2 ;;
-        --size)   SIZE_MIB="$2"; shift 2 ;;
-        --out)    OUT="$2"; shift 2 ;;
+        --initrd)   INITRD="$2"; INITRD_EXPLICIT=1; shift 2 ;;
+        --kernel)   KERNEL="$2"; shift 2 ;;
+        --image)    IMAGE="$2"; shift 2 ;;
+        --size)     SIZE_MIB="$2"; shift 2 ;;
+        --out)      OUT="$2"; shift 2 ;;
+        --no-build) NO_BUILD=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 1 ;;
     esac
 done
+
+# ---- 0. Ensure the installer binary + initrd are up to date --------------
+# By default, rebuild the app + dracut initrd first so the stick always
+# carries the CURRENT installer (avoids testing a stale initrd). Skip with
+# --no-build, or when an explicit --initrd is given (user manages it).
+if [[ "$NO_BUILD" != 1 && "$INITRD_EXPLICIT" != 1 ]]; then
+    echo "==> building installer + initrd (scripts/build.sh; --no-build to skip)"
+    "${SRC_DIR}/scripts/build.sh" || {
+        echo "FATAL: scripts/build.sh failed" >&2; exit 1; }
+fi
 
 [[ $EUID -eq 0 ]] || { echo "FATAL: must run as root (loop mounts)" >&2; exit 1; }
 [[ -f "$INITRD" ]] || { echo "FATAL: initrd not found: $INITRD (run scripts/build.sh first)" >&2; exit 1; }
@@ -81,14 +94,53 @@ WORK="$(mktemp -d /tmp/coreinst-stick.XXXXXX)"
 MNT_ESP="$WORK/esp"
 MNT_DATA="$WORK/data"
 LOOP=""
+
+# Unmount + detach every loop device backed by the given image file
+# (whole-disk AND the partition loop devices that --partscan creates).
+# Used both for pre-flight cleaning of stale devices from crashed runs and
+# in cleanup. A loop that is still MOUNTED cannot be detached (EBUSY), so we
+# unmount anything mounted on the loop or its partitions first.
+detach_loops_for() {
+    local img="$1" lp dev mp
+    # `losetup -j IMG` lists loop devices backed by IMG (incl. partitions).
+    for lp in $(losetup -j "$img" 2>/dev/null | cut -d: -f1); do
+        # Unmount any filesystem mounted on this loop or its partitions
+        # (a mounted loop cannot be detached: EBUSY). findmnt -S matches the
+        # source device; loop over partitions loop0p1..loop0p8.
+        for dev in "$lp" "${lp}p1" "${lp}p2" "${lp}p3" "${lp}p4" \
+                   "${lp}p5" "${lp}p6" "${lp}p7" "${lp}p8"; do
+            [[ -b "$dev" ]] || continue
+            mp=$(findmnt -rn -S "$dev" -o TARGET 2>/dev/null | head -1)
+            [[ -n "$mp" ]] && { umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null; }
+        done
+        losetup -d "$lp" 2>/dev/null
+    done
+}
+
 cleanup() {
     set +e
-    umount "$MNT_ESP" 2>/dev/null
-    umount "$MNT_DATA" 2>/dev/null
+    # Unmount our mountpoints (lazy fallback if busy), then any loop backed
+    # by the output image, then remove the work dir.
+    umount "$MNT_ESP" 2>/dev/null || umount -l "$MNT_ESP" 2>/dev/null
+    umount "$MNT_DATA" 2>/dev/null || umount -l "$MNT_DATA" 2>/dev/null
     [[ -n "$LOOP" ]] && losetup -d "$LOOP" 2>/dev/null
+    detach_loops_for "$OUT"
     rm -rf "$WORK"
 }
+# EXIT covers normal exit + errors; INT/TERM/HUP ensure cleanup also runs if
+# the build is interrupted (Ctrl-C, kill), so we never leave stale loops.
 trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+trap 'cleanup; exit 129' HUP
+
+# ---- Pre-flight: clean stale loops/mounts from a previous (crashed) run --
+# A prior interrupted run can leave loop devices + mounts pointing at $OUT,
+# which would make mkfs prompt or fail. Detach them up front.
+if losetup -j "$OUT" 2>/dev/null | grep -q .; then
+    echo "==> pre-flight: detaching stale loop devices for $OUT"
+    detach_loops_for "$OUT"
+fi
 
 echo "==> inputs:"
 echo "    kernel: $KERNEL"
@@ -119,7 +171,9 @@ P2="${LOOP}p2"; [[ -b "$P2" ]] || P2="${LOOP}2"
 
 echo "==> mkfs: $P1 (FAT32, label $ESP_LABEL), $P2 (EXT4, label $DATA_LABEL)"
 mkfs.fat -n "$ESP_LABEL" -F 32 "$P1" > /dev/null
-mkfs.ext4 -L "$DATA_LABEL" -q "$P2"
+# -F forces even if a stale filesystem signature is present (avoids the
+# interactive "Proceed anyway?" prompt that would hang a non-tty build).
+mkfs.ext4 -F -L "$DATA_LABEL" -q "$P2"
 
 mkdir -p "$MNT_ESP" "$MNT_DATA"
 mount "$P1" "$MNT_ESP"
