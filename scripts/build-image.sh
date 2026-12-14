@@ -16,7 +16,8 @@
 #                       uname -r>)
 #     --image PATH      Core image (.img/.img.xz) to place in /images/
 #                       (REQUIRED - the stick is useless without a source)
-#     --size MiB        total image size (default: 4096)
+#     --size MiB        total image size (default: auto-sized from --image:
+#                       ESP 64 MiB + image size + 64 MiB headroom + 8 MiB)
 #     --out PATH        output image (default: build/core-installer-stick.img)
 #
 # Requires (all in Ubuntu 26.04 archive): sgdisk dosfstools e2fsprogs
@@ -30,10 +31,11 @@ BUILD_DIR="${SRC_DIR}/build"
 INITRD="${BUILD_DIR}/initrd.img"
 KERNEL=""
 IMAGE=""
-SIZE_MIB=4096
+SIZE_MIB=0            # 0 = auto-size from the source image (see below)
 OUT="${BUILD_DIR}/core-installer-stick.img"
 DATA_LABEL="COREDATA"
 ESP_LABEL="COREESP"
+ESP_MIB=64            # ESP partition size (fixed)
 NO_BUILD=0
 INITRD_EXPLICIT=0
 
@@ -42,7 +44,7 @@ while [[ $# -gt 0 ]]; do
         --initrd)   INITRD="$2"; INITRD_EXPLICIT=1; shift 2 ;;
         --kernel)   KERNEL="$2"; shift 2 ;;
         --image)    IMAGE="$2"; shift 2 ;;
-        --size)     SIZE_MIB="$2"; shift 2 ;;
+        --size)     SIZE_MIB="$2"; shift 2 ;;  # explicit total size (MiB)
         --out)      OUT="$2"; shift 2 ;;
         --no-build) NO_BUILD=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 1 ;;
@@ -77,6 +79,25 @@ case "$IMAGE" in
     *) echo "WARNING: --image '$IMAGE' does not end in .img or .img.xz;" >&2
        echo "         the installer only auto-discovers *.img / *.img.xz." >&2 ;;
 esac
+
+# ---- Auto-size the stick from the source image (unless --size given) ----
+# The data partition holds the source image AS-IS (a .xz stays compressed),
+# so it only needs to fit the COMPRESSED file. Size = ESP + image + headroom,
+# rounded up to whole MiB. This lets a small stick (e.g. an old 1 GB one)
+# carry a heavily-compressed Core image instead of demanding a fixed 4 GB.
+if [[ "$SIZE_MIB" == 0 ]]; then
+    IMG_BYTES=$(stat -c %s "$IMAGE")
+    IMG_MIB=$(( (IMG_BYTES + 1048575) / 1048576 ))   # round up to MiB
+    # +64 MiB headroom for the EXT4 filesystem overhead + README + slack.
+    DATA_MIB=$(( IMG_MIB + 64 ))
+    # +8 MiB for the GPT headers / partition alignment / protective MBR.
+    SIZE_MIB=$(( ESP_MIB + DATA_MIB + 8 ))
+    echo "==> auto-sized: image ${IMG_MIB} MiB + ${DATA_MIB} MiB data + ESP => ${SIZE_MIB} MiB total"
+fi
+[[ "$SIZE_MIB" -ge $(( ESP_MIB + 16 )) ]] || {
+    echo "FATAL: computed size ${SIZE_MIB} MiB is too small (ESP alone is ${ESP_MIB})" >&2
+    exit 1
+}
 
 # Default kernel: prefer the CORE_KVER tree's image, else running kernel.
 if [[ -z "$KERNEL" ]]; then
@@ -156,7 +177,7 @@ truncate -s "${SIZE_MIB}MiB" "$OUT"
 # GPT: p1 = ESP (64 MiB, EFI System type ef00), p2 = data (rest, Linux fs
 # 8300). sgdisk creates the GPT + partitions + protective MBR.
 sgdisk --zap-all "$OUT" > /dev/null
-sgdisk --new=1:0:+64MiB --typecode=1:ef00 \
+sgdisk --new=1:0:+${ESP_MIB}MiB --typecode=1:ef00 \
        --new=2:0:0      --typecode=2:8300 \
        --set-alignment=1 "$OUT" > /dev/null
 sgdisk --print "$OUT" | grep -E 'Number|^ [0-9]' | head -6
@@ -188,8 +209,12 @@ mount "$P2" "$MNT_DATA"
 # The ESP is always gpt1 in our stick layout, so (hd0,gpt1) is a safe prefix.
 echo "==> writing grub.cfg"
 mkdir -p "$MNT_ESP/EFI/BOOT" "$MNT_ESP/boot" "$MNT_ESP/boot/grub"
+# No menu: boot straight into the installer. timeout=0 makes GRUB execute
+# the default entry immediately without displaying/waiting on a menu. The
+# serial-console entry is kept as a fallback (reachable by holding ESC or by
+# editing the config) for headless/debug boots.
 cat > "$MNT_ESP/boot/grub/grub.cfg" <<EOF
-set timeout=3
+set timeout=0
 set default=0
 
 menuentry "Install Ubuntu Core" {
