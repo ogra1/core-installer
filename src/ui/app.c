@@ -28,6 +28,8 @@ extern const lv_image_dsc_t img_ubuntu_logo;
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>      /* sync() */
+#include <sys/reboot.h>  /* reboot(), RB_AUTOBOOT */
 
 /*---- Decision A: source-image discovery state -------------------------- */
 static core_source_t g_source;            /* discovered install source image */
@@ -129,6 +131,7 @@ static void ui_write_progress_msg(void * arg);
 static void ui_write_finish_msg(void * arg);
 static void ui_write_finish(core_write_result_t result);
 static void ev_write_cancel(lv_event_t * e);
+static void ev_restart(lv_event_t * e);
 static void * writer_thread(void * arg);
 static void build_confirm(void);
 static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk);
@@ -462,6 +465,31 @@ static void ev_goto_select(lv_event_t * e)
 {
 	(void)e;
 	app_goto(SCREEN_SELECT);
+}
+
+/* "Restart now" (DONE) / "Restart" (ERROR): actually reboot the machine so
+ * the user can pull the install media and boot the fresh system. Flush
+ * first so any pending writes reach the target disk.
+ *
+ * Test hook: CORE_NO_REBOOT=1 makes this loop back to SELECT instead of
+ * rebooting, so automated tests / the nested-QEMU harness can re-run the
+ * flow without the VM rebooting out from under them (consistent with the
+ * other CORE_* hooks). */
+static void ev_restart(lv_event_t * e)
+{
+	(void)e;
+	if(getenv("CORE_NO_REBOOT") != NULL) {
+		app_goto(SCREEN_SELECT);
+		return;
+	}
+	sync();
+	if(reboot(RB_AUTOBOOT) != 0) {
+		/* reboot() failed (e.g. not permitted): fall back to the UI loop
+		 * so the user is not stuck on a dead screen. */
+		LV_LOG_WARN("reboot() failed; returning to SELECT");
+		app_goto(SCREEN_SELECT);
+	}
+	/* Unreachable on success: the kernel reboots before returning. */
 }
 
 void app_request_cancel(void)
@@ -1019,7 +1047,7 @@ static void build_done(void)
 
 	lv_obj_t * btns = make_button_row(content);
 	lv_obj_t * restart = make_button(btns, "Restart now", true);
-	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(restart, ev_restart, LV_EVENT_CLICKED, NULL);
 }
 
 static void build_error(void)
@@ -1053,7 +1081,7 @@ static void build_error(void)
 
 	lv_obj_t * btns = make_button_row(content);
 	lv_obj_t * restart = make_button(btns, "Restart", false);
-	lv_obj_add_event_cb(restart, ev_goto_select, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(restart, ev_restart, LV_EVENT_CLICKED, NULL);
 }
 
 /*---- Public API ---------------------------------------------------------*/
