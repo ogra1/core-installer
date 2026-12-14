@@ -35,7 +35,8 @@ sudo scripts/build-image.sh --image /path/to/ubuntu-core.img
 # pick the target disk, confirm, install, then Verify + Restart.
 ```
 
-See [docs/USAGE.md](docs/USAGE.md) for the full usage guide,
+See [CHANGELOG.md](CHANGELOG.md) for the release history,
+[docs/USAGE.md](docs/USAGE.md) for the full usage guide,
 [docs/BUILD.md](docs/BUILD.md) for build instructions and
 [docs/DESIGN.md](docs/DESIGN.md) for the design (all milestones
 implemented).
