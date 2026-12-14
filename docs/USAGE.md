@@ -111,5 +111,6 @@ hooks can be driven from the GRUB/kernel command line in tests.
   pre-signed shim (`shim-signed` package) — a plain build environment
   without `shim-signed`/`grub-efi-amd64-signed` cannot produce a
   Secure-Boot-capable stick; `build-image.sh` warns about this.
-- **Display blank on QEMU**: use `-vga none` with an SDL display and do
-  NOT enable `gl=on` (the app is a DRM dumb-buffer 2D scanout, not GL).
+- **Display blank on QEMU**: add `-vga none` (the app drives its own
+  DRM device; the emulated VGA is not it). An SDL display works as-is —
+  `gl=on` is fine to keep if your setup already uses it.

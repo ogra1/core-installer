@@ -81,6 +81,55 @@ The Ubuntu logo tag is pre-rendered from `assets/ubuntu_logo.svg` at
 exactly its display size (32x55) so LVGL draws it 1:1 (no runtime
 resampling).
 
+## Third-party sources (vendored)
+
+The LVGL UI stack is **vendored** (pinned copies checked into the tree,
+not submodules) so the repo is self-contained. `third_party/VERSIONS`
+records the exact pins:
+
+| Component | Repo | Pinned commit |
+|---|---|---|
+| `lv_port_linux` | https://github.com/lvgl/lv_port_linux | `a0c3027` (2026-12-08) |
+| `lvgl` | https://github.com/lvgl/lvgl | `e6a0df5` (the lv_port_linux submodule pin, master post-9.6.0) |
+
+Both are MIT-licensed. To reproduce the vendored tree from scratch
+(e.g. after a fresh clone that lacks `third_party/`), run:
+
+```sh
+third_party/fetch-lv_port_linux.sh
+```
+
+It clones `lv_port_linux` at the pin, initialises the `lvgl` submodule
+and re-checks it out at the explicit LVGL pin, then strips VCS metadata
+and non-essential directories (`.git`, demos/docs/examples/tests, …) so
+the result matches the checked-in tree. **Do not bump the pins without
+re-running the QEMU UI tests** (see the note in `third_party/VERSIONS`).
+
+## Kernel and kernel modules
+
+The install stick boots a real Ubuntu kernel; the appliance initrd needs
+that kernel's module tree at build time.
+
+- **Where they come from**: the `linux-image-generic` package (Ubuntu
+  26.04 archive) — `build-image.sh` takes the kernel from
+  `/boot/vmlinuz-<kver>` (override with `--kernel PATH`), and
+  `build.sh` takes the modules from `/lib/modules/<kver>`.
+- **Which kernel version**: by default the *running* kernel
+  (`uname -r`). When building in a container or for a stick that will
+  boot a different kernel, set `CORE_KVER=<version>` so the module tree
+  and vmlinuz match the kernel that will actually boot (both scripts
+  fail early with a clear message if the tree is missing).
+- **Which modules end up in the initrd**: an explicit, minimal list —
+  `drm`, `drm_kms_helper`, `virtio_gpu`, `virtio_input`, `usbhid`,
+  `hid-generic`, `usb_storage`, `nvme`, `vfat`, `nls_ascii`, `ext4`
+  (plus automatically-resolved forward dependencies). Modules already
+  built into the kernel (`=y`: e.g. `virtio_pci`, `xhci_pci`, `sd_mod`
+  on recent kernels) are skipped by dracut silently. Deliberately NOT
+  added: broad transport modules like `hid` (dracut would reverse-resolve
+  and pull in every `hid-*` driver), and the dracut `--omit` list strips
+  the systemd stack, heavy filesystems/RAID/crypto/LVM, plymouth and
+  network modules — result ~74 modules / ~40 MB instead of ~86 MB.
+
 ## Testing
 
 The QEMU/nested-VM test harness lives outside the repo (in the test
