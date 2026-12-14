@@ -115,6 +115,7 @@ static struct timespec g_prog_last_t = { 0, 0 };
 
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
+static void app_focus_default(lv_group_t * group);
 static void ev_key_esc(lv_event_t * e);
 static void ev_focus_raise(lv_event_t * e);
 static void ev_disk_row_focused(lv_event_t * e);
@@ -634,6 +635,13 @@ static void create_focus_ring(void)
     lv_obj_set_style_border_width(focus_ring, 2, 0);
     lv_obj_set_style_radius(focus_ring, 8, 0);
     lv_obj_set_hidden(focus_ring, true);
+    /* The ring sits on the top layer directly over the focused widget. Make
+     * it NON-clickable so pointer events pass through to the widget below:
+     * lv_obj_hit_test() returns false for non-clickable objects, so the
+     * indev layer search falls through to the screen instead of stopping at
+     * the ring (otherwise the ring would swallow clicks on the focused
+     * button, e.g. Cancel during a write). */
+    lv_obj_set_clickable(focus_ring, false);
 }
 
 static void setup_keyboard(void)
@@ -1130,12 +1138,22 @@ void app_init(lv_display_t * disp)
 	build_done();
 	build_error();
 
-	/* Focus the first focusable object up front: while nothing is focused the
-	 * keypad indev drops every key (indev_keypad_proc returns early), so arrow
-	 * navigation would be dead on a keyboard-only appliance. */
-	lv_group_focus_next(focus_group);
-
 	lv_screen_load(scr_select);
+
+	/* Focus the first focusable object and show the ring on the INITIAL
+	 * screen. This must happen AFTER the screen is loaded and laid out
+	 * (focus_ring_show checks the active screen and reads coordinates), and
+	 * app_goto's arrival-focus does not run for the initial screen. While
+	 * nothing is focused the keypad indev drops every key
+	 * (indev_keypad_proc returns early), so arrow navigation would be dead on
+	 * a keyboard-only appliance. */
+	lv_obj_update_layout(scr_select);
+	app_focus_default(focus_group);
+	/* The first focusable may ALREADY be focused (LVGL auto-focuses the first
+	 * object added to a group), in which case lv_group_focus_obj() is a no-op
+	 * and fires no LV_EVENT_FOCUSED, so the ring would never be drawn. Show it
+	 * explicitly, exactly as the slide-completion callback does. */
+	focus_ring_show(lv_group_get_focused(focus_group));
 }
 
 /* Wire a discovered indev: assign cursor (pointer) or focus group (keypad).
