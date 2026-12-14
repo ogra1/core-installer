@@ -79,6 +79,7 @@ static lv_obj_t * cancel_btns[5];  /* per-screen Cancel button (ESC activates it
 
 static lv_obj_t * cursor_obj;   /* mouse pointer object */
 static lv_obj_t * focus_ring;   /* top-layer focus indicator overlay */
+static bool g_slide_active;     /* true while a card slide anim is running */
 static lv_group_t * focus_group;   /* keyboard group of the ACTIVE screen */
 static lv_group_t * scr_group[5];  /* one focus group per screen */
 static lv_group_t * cur_group;     /* group that add_focusable() targets */
@@ -549,8 +550,21 @@ static void focus_ring_show(lv_obj_t * obj)
 {
 	if(focus_ring == NULL || obj == NULL) return;
 
+	/* While the card is sliding in, the focused object's coordinates are not
+	 * yet its settled position, so suppress the ring; the slide's completed
+	 * callback re-shows it once the card has come to rest. */
+	if(g_slide_active) {
+		lv_obj_set_hidden(focus_ring, true);
+		return;
+	}
+
 	/* lv_obj_get_coords returns screen-absolute coordinates, and the ring
-	 * lives on lv_layer_top() which shares the screen coordinate space. */
+	 * lives on lv_layer_top() which shares the screen coordinate space.
+	 * Force a layout pass first: the slide animation's final frame and
+	 * content relayouts (e.g. the WRITING progress label) can leave the
+	 * focused object's cached coordinates stale, which would misplace the
+	 * ring. */
+	lv_obj_update_layout(obj);
 	lv_area_t c;
 	lv_obj_get_coords(obj, &c);
 
@@ -1143,6 +1157,27 @@ void app_indev_attached(lv_indev_t * indev, lv_evdev_type_t type)
 	}
 }
 
+/* Focus the first focusable object of a group, if any. Used on screen entry
+ * so a focus ring is visible immediately and arrow keys work without a prior
+ * key press. Index 0 is a safe default on every screen (first disk row on
+ * SELECT; Cancel on CONFIRM/WRITING; the primary button on DONE/ERROR). */
+static void app_focus_default(lv_group_t * group)
+{
+	if(group == NULL || lv_group_get_obj_count(group) == 0) return;
+	lv_obj_t * first = lv_group_get_obj_by_index(group, 0);
+	if(first != NULL) lv_group_focus_obj(first);
+}
+
+/* Slide-animation completion: the card has settled, so re-show the focus ring
+ * over the currently focused object at its correct position. */
+static void card_slide_done_cb(lv_anim_t * a)
+{
+	(void)a;
+	g_slide_active = false;
+	lv_obj_t * f = lv_group_get_focused(focus_group);
+	if(f != NULL) focus_ring_show(f);
+}
+
 void app_goto(app_screen_t screen)
 {
 	lv_obj_t * target = NULL;
@@ -1168,6 +1203,12 @@ void app_goto(app_screen_t screen)
 			lv_indev_set_group(indev, focus_group);
 		}
 	}
+
+	/* Focus a default control on arrival so the focus ring is visible right
+	 * away and arrow/Enter work without a prior key press. The ring itself is
+	 * suppressed until the slide below settles (g_slide_active). */
+	g_slide_active = true;
+	app_focus_default(focus_group);
 
 	/* Static-wallpaper transition: the wallpaper lives on the bottom layer and
 	 * NEVER moves; only the card slides. Animating whole screens (the old
@@ -1229,5 +1270,6 @@ void app_goto(app_screen_t screen)
 	lv_anim_set_values(&an, center_x + disp_w, center_x);
 	lv_anim_set_duration(&an, CARD_ANIM_MS);
 	lv_anim_set_path_cb(&an, lv_anim_path_ease_in_out);
+	lv_anim_set_completed_cb(&an, card_slide_done_cb);
 	lv_anim_start(&an);
 }
