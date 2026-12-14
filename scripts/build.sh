@@ -48,6 +48,16 @@ echo "==> binary: $BIN ($(du -h "$BIN" | cut -f1))"
 [[ "$WITH_INITRD" == 1 ]] || exit 0
 
 #---- 2. dracut initrd ------------------------------------------------------
+# Preflight: the dracut *command* + module library live in the dracut-core
+# package; dracut-install alone only ships the dracut-install binary.
+if ! command -v dracut > /dev/null 2>&1; then
+    echo "FATAL: 'dracut' not found. Install the full dracut package:" >&2
+    echo "         sudo apt install dracut" >&2
+    echo "       (dracut-install alone is not enough - it lacks /usr/bin/dracut" >&2
+    echo "        and /usr/lib/dracut/modules.d)." >&2
+    exit 1
+fi
+
 # Kernel version whose module tree to bundle. Defaults to the running
 # kernel; override with CORE_KVER when building for a different kernel
 # (e.g. the kernel that will actually boot the stick).
@@ -71,6 +81,9 @@ rm -f "$OUT"
 INSTALL_MODDIR="/usr/lib/dracut/modules.d/99z-core-installer"
 if [[ "$(readlink -f "$MODULE_DIR")" != "$(readlink -f "$INSTALL_MODDIR")" ]]; then
     echo "==> installing dracut module to ${INSTALL_MODDIR}"
+    # The parent dir only exists with the full dracut package installed
+    # (dracut-install alone ships just the dracut-install binary).
+    mkdir -p "$(dirname "$INSTALL_MODDIR")"
     rm -rf "$INSTALL_MODDIR"
     cp -a "$MODULE_DIR" "$INSTALL_MODDIR"
 fi
