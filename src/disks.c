@@ -178,6 +178,24 @@ static bool resolve_to_whole_disk_from_name(const char * sysfs_block,
 	return name[0] != '\0';
 }
 
+bool core_disk_whole_name(const char * dev, char * name, size_t namelen)
+{
+	if(dev == NULL || name == NULL || namelen == 0) return false;
+	/* Accept a full /dev path or a bare kernel name; use the basename. */
+	const char * base = strrchr(dev, '/');
+	base = base ? base + 1 : dev;
+	if(base[0] == '\0') return false;
+
+	const char * sysfs_block = SYSFS_BLOCK;
+	const char * fake = getenv("CORE_FAKE_SYSFS");
+	if(fake != NULL && fake[0] != '\0') {
+		static char p[288];
+		snprintf(p, sizeof(p), "%s/block", fake);
+		sysfs_block = p;
+	}
+	return resolve_to_whole_disk_from_name(sysfs_block, base, name, namelen);
+}
+
 /* Find the kernel name of the block device the root filesystem lives on.
  * Returns false if it cannot be determined (then nothing is hidden). */
 static bool find_boot_disk(char * name, size_t namelen)
@@ -246,7 +264,8 @@ bool core_disk_fits(const core_disk_t * disk, uint64_t image_bytes)
 
 /*---- public API ---------------------------------------------------------*/
 
-int core_disks_enumerate(core_disk_t * out, size_t max_disks)
+int core_disks_enumerate(core_disk_t * out, size_t max_disks,
+			 const char * exclude_disk)
 {
 	if(out == NULL || max_disks == 0) return 0;
 
@@ -296,8 +315,14 @@ int core_disks_enumerate(core_disk_t * out, size_t max_disks)
 		uint64_t bytes = sectors * 512ULL;
 		if(bytes < MIN_TARGET_BYTES) continue;
 
-		/* Hide the disk we booted from (unless the test hook says otherwise). */
-		if(have_boot && strcmp(name, boot_name) == 0) continue;
+		/* Hide the disk we booted from, and the caller-supplied exclude
+		 * disk (the install stick in the appliance case - see disks.h).
+		 * CORE_SHOW_ALL_DISKS=1 reveals everything for testing. */
+		if(!show_all) {
+			if(have_boot && strcmp(name, boot_name) == 0) continue;
+			if(exclude_disk != NULL && exclude_disk[0] != '\0' &&
+			   strcmp(name, exclude_disk) == 0) continue;
+		}
 
 		core_disk_t * dk = &out[count];
 		memset(dk, 0, sizeof(*dk));

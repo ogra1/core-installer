@@ -15,6 +15,7 @@ typedef enum {
 	SCREEN_SELECT,   /* welcome + target disk list */
 	SCREEN_CONFIRM,  /* destructive confirmation dialog */
 	SCREEN_WRITING,  /* progress bar */
+	SCREEN_VERIFY,   /* post-write verify progress bar */
 	SCREEN_DONE,     /* success */
 	SCREEN_ERROR,    /* failure */
 } app_screen_t;

@@ -73,12 +73,13 @@ static lv_obj_t * scr_confirm;
 static lv_obj_t * scr_writing;
 static lv_obj_t * scr_done;
 static lv_obj_t * scr_error;
-static lv_obj_t * card_objs[5];   /* the card of each screen (slide-animated) */
-static int32_t card_center_x[5];  /* cached centered x per card */
-static int32_t card_center_y[5];  /* cached centered y per card */
+static lv_obj_t * scr_verify;
+static lv_obj_t * card_objs[6];   /* the card of each screen (slide-animated) */
+static int32_t card_center_x[6];  /* cached centered x per card */
+static int32_t card_center_y[6];  /* cached centered y per card */
 static lv_obj_t * wallpaper_obj;  /* full-screen wallpaper (bottom layer) */
 static int active_screen = SCREEN_SELECT;
-static lv_obj_t * cancel_btns[5];  /* per-screen Cancel button (ESC activates it) */
+static lv_obj_t * cancel_btns[6];  /* per-screen Cancel button (ESC activates it) */
 static lv_obj_t * btn_install_select; /* SELECT "Install..." (disabled w/o source) */
 static lv_obj_t * btn_install_confirm;/* CONFIRM "Install"  (disabled w/o source) */
 
@@ -88,7 +89,7 @@ static lv_obj_t * cursor_obj;   /* mouse pointer object */
 static lv_obj_t * focus_ring;   /* top-layer focus indicator overlay */
 static bool g_slide_active;     /* true while a card slide anim is running */
 static lv_group_t * focus_group;   /* keyboard group of the ACTIVE screen */
-static lv_group_t * scr_group[5];  /* one focus group per screen */
+static lv_group_t * scr_group[6];  /* one focus group per screen */
 static lv_group_t * cur_group;     /* group that add_focusable() targets */
 
 /*---- M3: real disk enumeration state ---------------------------------- */
@@ -119,6 +120,22 @@ static struct timespec g_prog_last = { 0, 0 };
 static uint64_t g_prog_last_done = 0;
 static struct timespec g_prog_last_t = { 0, 0 };
 
+/* ---- Post-write verify (VERIFY screen + worker thread) ------------------
+ * Mirrors the write path: a worker thread runs core_writer_verify(), posting
+ * progress + the result to the UI thread via lv_async_call. The source
+ * partition is re-mounted (re-discovered) before verifying, since the write
+ * path unmounted it (see ui_write_finish). */
+static volatile bool g_verify_cancel = false;
+static bool g_verify_active = false;
+static pthread_t g_verify_thread;
+static lv_obj_t * g_verify_bar = NULL;     /* VERIFY-screen progress bar */
+static lv_obj_t * g_verify_status = NULL;  /* VERIFY-screen status line */
+static char g_verify_err[128] = "";        /* last verify error message */
+/* Separate throttle state for the verify pass. */
+static struct timespec g_vprog_last = { 0, 0 };
+static uint64_t g_vprog_last_done = 0;
+static struct timespec g_vprog_last_t = { 0, 0 };
+
 
 /* Forward declarations */
 static void add_focusable(lv_obj_t * obj);
@@ -132,6 +149,13 @@ static void ui_write_finish_msg(void * arg);
 static void ui_write_finish(core_write_result_t result);
 static void ev_write_cancel(lv_event_t * e);
 static void ev_restart(lv_event_t * e);
+static void * verify_thread(void * arg);
+static void ui_verify_progress_msg(void * arg);
+static void ui_verify_finish_msg(void * arg);
+static void ui_verify_finish(core_write_result_t result);
+static void ev_verify_cancel(lv_event_t * e);
+static void ev_verify(lv_event_t * e);
+static void build_verify(void);
 static void * writer_thread(void * arg);
 static void build_confirm(void);
 static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk);
@@ -611,6 +635,212 @@ static void ui_write_finish(core_write_result_t result)
 	app_goto(SCREEN_ERROR);
 }
 
+/*---- Post-write verify --------------------------------------------------*/
+
+/* Verify progress (worker thread): throttle + post to the UI thread, exactly
+ * like writer_progress but with its own throttle state + target widgets. */
+static void verify_progress(uint64_t done, uint64_t total, void * user)
+{
+	(void)user;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	long ms = (now.tv_sec - g_vprog_last.tv_sec) * 1000L +
+		  (now.tv_nsec - g_vprog_last.tv_nsec) / 1000000L;
+	bool final = (total > 0 && done >= total);
+	if(!final && ms < 100) return;
+
+	g_vprog_last = now;
+	uint64_t delta = done - g_vprog_last_done;
+	struct timespec dt = now;
+	double secs = (dt.tv_sec - g_vprog_last_t.tv_sec) +
+		      (dt.tv_nsec - g_vprog_last_t.tv_nsec) / 1e9;
+	double mbs = 0.0;
+	if(secs > 0.0 && g_vprog_last_t.tv_sec != 0)
+		mbs = (double)delta / secs / 1e6;
+	g_vprog_last_done = done;
+	g_vprog_last_t = now;
+
+	struct prog_msg * m = malloc(sizeof(*m));
+	if(m == NULL) return;
+	m->done = done;
+	m->total = total;
+	m->mbs = mbs;
+	lv_async_call(ui_verify_progress_msg, m);
+}
+
+/* UI-thread callback: update the VERIFY progress bar + status line. */
+static void ui_verify_progress_msg(void * arg)
+{
+	struct prog_msg * m = (struct prog_msg *)arg;
+	uint64_t done = m->done, total = m->total;
+	double mbs = m->mbs;
+	free(m);
+
+	if(g_verify_bar != NULL && total > 0) {
+		uint32_t pct = (uint32_t)(done * 100 / total);
+		if(pct > 100) pct = 100;
+		lv_bar_set_value(g_verify_bar, pct, LV_ANIM_OFF);
+	}
+	if(g_verify_status != NULL) {
+		char dbs[32], tbs[32], sb[64];
+		core_fmt_size(done, dbs, sizeof(dbs));
+		core_fmt_size(total > 0 ? total : done, tbs, sizeof(tbs));
+		char eta[32] = "";
+		if(total > 0 && mbs > 0.0) {
+			double rem = (double)(total - done) / (mbs * 1e6);
+			if(rem < 0) rem = 0;
+			int r = (int)rem;
+			snprintf(eta, sizeof(eta), "  ·  ETA %d:%02d", r / 60, r % 60);
+		}
+		snprintf(sb, sizeof(sb), "%.0f MB/s%s", mbs, eta);
+		char line[160];
+		snprintf(line, sizeof(line), "%s / %s  ·  %s", dbs, tbs, sb);
+		lv_label_set_text(g_verify_status, line);
+	}
+}
+
+/* UI-thread callback: the verify finished. */
+static void ui_verify_finish_msg(void * arg)
+{
+	core_write_result_t * r = (core_write_result_t *)arg;
+	core_write_result_t result = *r;
+	free(r);
+	g_verify_active = false;
+	ui_verify_finish(result);
+}
+
+/* The verify is done. Release the (re-mounted) source partition, then:
+ *   OK        -> back to DONE (the install is confirmed good)
+ *   ERROR     -> ERROR screen with the mismatch / I/O message
+ *   CANCELLED -> back to DONE (verifying is optional; no harm done) */
+static void ui_verify_finish(core_write_result_t result)
+{
+	if(g_source_mount_active) {
+		core_source_unmount(&g_source);
+		g_source_mount_active = false;
+	}
+
+	if(result == CORE_WRITE_OK) {
+		app_goto(SCREEN_DONE);
+		return;
+	}
+	if(result == CORE_WRITE_CANCELLED) {
+		app_goto(SCREEN_DONE);
+		return;
+	}
+
+	const char * msg;
+	if(g_verify_err[0] != '\0') {
+		msg = g_verify_err;
+	} else {
+		msg = "Verification failed.";
+	}
+	if(g_error_detail != NULL) {
+		lv_label_set_text(g_error_detail, msg);
+	}
+	app_goto(SCREEN_ERROR);
+}
+
+/* Verify worker thread: re-mount the source (the write path unmounted it),
+ * then re-read source + target and byte-compare. Posts progress + result. */
+static void * verify_thread(void * arg)
+{
+	(void)arg;
+
+	/* The write path unmounted the source partition (ui_write_finish).
+	 * Re-discover so the source image is mounted again and readable. If the
+	 * media was pulled, discovery fails -> report it as a verify error. */
+	if(!g_source_mount_active) {
+		g_source_found = core_source_discover(&g_source);
+		g_source_mount_active = g_source_found &&
+				     g_source.mountpoint[0] != '\0';
+		if(!g_source_found) {
+			snprintf(g_verify_err, sizeof(g_verify_err),
+				 "The installation media is no longer available; "
+				 "cannot verify.");
+			core_write_result_t * r = malloc(sizeof(*r));
+			if(r != NULL) {
+				*r = CORE_WRITE_ERROR;
+				lv_async_call(ui_verify_finish_msg, r);
+			} else {
+				ui_verify_finish(CORE_WRITE_ERROR);
+			}
+			return NULL;
+		}
+	}
+
+	/* Same target resolution as the write path. */
+	static char target_override[256];
+	const char * dst = g_disks[g_confirm_disk].path;
+	const char * to = getenv("CORE_WRITE_TARGET");
+	if(to != NULL && to[0] != '\0') {
+		snprintf(target_override, sizeof(target_override), "%s", to);
+		dst = target_override;
+	}
+
+	core_writer_cfg_t cfg = {
+		.src_path = g_source.path,
+		.dst_path = dst,
+		.src_is_xz = g_source.is_xz,
+		.total_bytes = g_source.uncompressed_bytes ?
+			g_source.uncompressed_bytes : g_source.bytes,
+	};
+	core_writer_t w = {
+		.cfg = &cfg,
+		.progress = verify_progress,
+		.progress_user = NULL,
+		.cancel_requested = &g_verify_cancel,
+	};
+
+	char err[sizeof(g_verify_err)] = "";
+	core_write_result_t result = core_writer_verify(&w, err, sizeof(err));
+	snprintf(g_verify_err, sizeof(g_verify_err), "%s", err);
+
+	core_write_result_t * r = malloc(sizeof(*r));
+	if(r != NULL) {
+		*r = result;
+		lv_async_call(ui_verify_finish_msg, r);
+	} else {
+		ui_verify_finish(result);
+	}
+	return NULL;
+}
+
+/* "Verify" button on the DONE screen: re-mount the source and run the verify
+ * pass on a worker thread, showing progress on the VERIFY screen. */
+static void ev_verify(lv_event_t * e)
+{
+	(void)e;
+	if(g_verify_active || !g_source_found) return;
+
+	app_goto(SCREEN_VERIFY);
+
+	g_verify_cancel = false;
+	g_vprog_last = (struct timespec){ 0, 0 };
+	g_vprog_last_done = 0;
+	g_vprog_last_t = (struct timespec){ 0, 0 };
+	g_verify_active = true;
+	if(pthread_create(&g_verify_thread, NULL, verify_thread, NULL) != 0) {
+		g_verify_active = false;
+		snprintf(g_verify_err, sizeof(g_verify_err),
+			 "cannot start verify thread");
+		if(g_error_detail != NULL)
+			lv_label_set_text(g_error_detail, g_verify_err);
+		app_goto(SCREEN_ERROR);
+	} else {
+		pthread_detach(g_verify_thread);
+	}
+}
+
+/* Cancel pressed on the VERIFY screen: ask the verify to stop (read-only,
+ * so cancelling is always safe). */
+static void ev_verify_cancel(lv_event_t * e)
+{
+	(void)e;
+	g_verify_cancel = true;
+}
+
 /* ESC key handler: cancel/go back to the previous screen. */
 static void ev_key_esc(lv_event_t * e)
 {
@@ -751,7 +981,7 @@ static void create_focus_ring(void)
 
 static void setup_keyboard(void)
 {
-    for(int i = 0; i < 5; i++) {
+    for(int i = 0; i < 6; i++) {
         scr_group[i] = lv_group_create();
     }
     focus_group = scr_group[SCREEN_SELECT];
@@ -818,7 +1048,20 @@ static void build_select(void)
 	lv_obj_set_scrollbar_mode(disks, LV_SCROLLBAR_MODE_AUTO);
 	g_disk_list = disks;
 
-	g_disk_count = core_disks_enumerate(g_disks, CORE_MAX_DISKS);
+	/* Hide the install stick from the target list. In the appliance initrd
+	 * there is no root block device, so disks.c cannot detect the boot disk
+	 * on its own; instead, the disk holding the discovered source image IS
+	 * the install stick, so resolve it and exclude it. (If no source was
+	 * found there is nothing to exclude - and the Install button is disabled
+	 * anyway when no source is present.) */
+	char exclude_disk[32] = "";
+	if(g_source_found && g_source.mount_device[0] != '\0') {
+		core_disk_whole_name(g_source.mount_device, exclude_disk,
+				     sizeof(exclude_disk));
+	}
+
+	g_disk_count = core_disks_enumerate(g_disks, CORE_MAX_DISKS,
+					    exclude_disk);
 	g_selected_disk = 0;
 
 	/* Filter out disks too small to hold the discovered image. The image's
@@ -1005,6 +1248,48 @@ static void build_writing(void)
 	cancel_btns[SCREEN_WRITING] = cancel;
 }
 
+/* VERIFY screen: same layout as WRITING but titled "Verifying image", with
+ * its own progress bar + status (g_verify_bar / g_verify_status) updated by
+ * the verify progress callback. Cancel aborts the verify (read-only, safe). */
+static void build_verify(void)
+{
+	cur_group = scr_group[SCREEN_VERIFY];
+	scr_verify = lv_obj_create(NULL);
+	lv_obj_set_style_bg_color(scr_verify, YARU_BG, 0);
+	lv_obj_set_style_bg_opa(scr_verify, LV_OPA_TRANSP, 0);
+
+	lv_obj_t * card = make_card(scr_verify);
+	card_objs[SCREEN_VERIFY] = card;
+
+	lv_obj_t * content = make_dialog_header(card, "Verifying image");
+
+	make_label(content, g_source_found ? g_source.name : "(no source image)",
+		   &lv_font_ubuntu_M_16, YARU_FG);
+
+	lv_obj_t * bar = lv_bar_create(content);
+	lv_obj_set_size(bar, LV_PCT(100), 14);
+	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_pad_all(bar, 2, 0);
+	lv_bar_set_range(bar, 0, 100);
+	lv_bar_set_value(bar, 0, LV_ANIM_OFF);
+	g_verify_bar = bar;   /* updated by the verify progress callback */
+	lv_obj_set_style_bg_color(bar, YARU_ACCENT, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(bar, YARU_BORDER_LIGHT, LV_PART_MAIN);
+	lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+	lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+
+	g_verify_status = make_label(content, "Preparing…",
+				    &lv_font_ubuntu_R_14, YARU_FG);
+
+	lv_obj_t * btns = make_button_row(content);
+
+	lv_obj_t * cancel = make_button(btns, "Cancel", false);
+	lv_obj_add_event_cb(cancel, ev_verify_cancel, LV_EVENT_CLICKED, NULL);
+	cancel_btns[SCREEN_VERIFY] = cancel;
+}
+
 static void build_done(void)
 {
 	cur_group = scr_group[SCREEN_DONE];
@@ -1046,6 +1331,11 @@ static void build_done(void)
 		   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 
 	lv_obj_t * btns = make_button_row(content);
+	/* "Verify" re-reads what was written and byte-compares it against the
+	 * source (optional, user-decided). "Restart now" reboots. Verify is the
+	 * secondary action, so it is a normal (non-primary) button. */
+	lv_obj_t * verify = make_button(btns, "Verify", false);
+	lv_obj_add_event_cb(verify, ev_verify, LV_EVENT_CLICKED, NULL);
 	lv_obj_t * restart = make_button(btns, "Restart now", true);
 	lv_obj_add_event_cb(restart, ev_restart, LV_EVENT_CLICKED, NULL);
 }
@@ -1248,6 +1538,7 @@ void app_init(lv_display_t * disp)
 	build_select();
 	build_confirm();
 	build_writing();
+	build_verify();
 	build_done();
 	build_error();
 
@@ -1317,6 +1608,7 @@ void app_goto(app_screen_t screen)
 	case SCREEN_SELECT:  target = scr_select;  break;
 	case SCREEN_CONFIRM: target = scr_confirm; break;
 	case SCREEN_WRITING: target = scr_writing; break;
+	case SCREEN_VERIFY:  target = scr_verify;  break;
 	case SCREEN_DONE:    target = scr_done;    break;
 	case SCREEN_ERROR:   target = scr_error;   break;
 	}

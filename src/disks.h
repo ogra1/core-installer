@@ -30,11 +30,26 @@ typedef struct {
  * Returns the number of disks written into out[] (max max_disks, <= 0 on
  * error). Disks are sorted by device name.
  *
+ * `exclude_disk` is a whole-disk kernel name (e.g. "sda") that must NOT be
+ * offered as a target, or NULL/"" for none. The appliance uses this to hide
+ * the install stick: in the initrd there is no root block device, so
+ * find_boot_disk() cannot detect the boot disk; the caller instead passes the
+ * disk holding the discovered source image (which IS the install stick).
+ *
  * Test hooks (debug builds):
  *   CORE_FAKE_SYSFS=/path   read <path>/block instead of /sys/block
  *   CORE_SHOW_ALL_DISKS=1   do not hide the boot disk
  */
-int core_disks_enumerate(core_disk_t * out, size_t max_disks);
+int core_disks_enumerate(core_disk_t * out, size_t max_disks,
+			 const char * exclude_disk);
+
+/**
+ * Resolve a block-device path or kernel name (e.g. "/dev/vda2", "nvme0n1p1")
+ * to its WHOLE-disk kernel name (e.g. "vda", "nvme0n1"). Used to identify the
+ * disk holding the install source so it can be excluded from the target list.
+ * Returns true on success (name filled), false if it cannot be resolved.
+ */
+bool core_disk_whole_name(const char * dev, char * name, size_t namelen);
 
 /**
  * Human-readable capacity, e.g. "465 GB", "500.1 GB", "29.7 GB".

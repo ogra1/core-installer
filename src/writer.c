@@ -274,3 +274,163 @@ out:
 	if(dst >= 0) close(dst);
 	return result;
 }
+
+core_write_result_t core_writer_verify(core_writer_t * w, char * err_msg,
+				       size_t err_msg_len)
+{
+	if(w == NULL || w->cfg == NULL || w->cfg->src_path == NULL ||
+	   w->cfg->dst_path == NULL) {
+		if(err_msg != NULL && err_msg_len > 0)
+			snprintf(err_msg, err_msg_len, "invalid verify config");
+		return CORE_WRITE_ERROR;
+	}
+	const core_writer_cfg_t * cfg = w->cfg;
+
+	int src = -1, dst = -1;
+	core_xz_stream_t * xz = NULL;
+	core_write_result_t result = CORE_WRITE_ERROR;
+
+	/* Open the source fresh (xz stream decodes from the start; a raw file
+	 * opens at offset 0). */
+	if(cfg->src_is_xz) {
+		xz = core_xz_open(cfg->src_path);
+		if(xz == NULL) {
+			if(err_msg != NULL && err_msg_len > 0)
+				snprintf(err_msg, err_msg_len,
+					 "cannot open xz source %s: %s",
+					 cfg->src_path, strerror(errno));
+			return CORE_WRITE_ERROR;
+		}
+	} else {
+		src = open(cfg->src_path, O_RDONLY);
+		if(src < 0) {
+			if(err_msg != NULL && err_msg_len > 0)
+				snprintf(err_msg, err_msg_len,
+					 "cannot open source %s: %s",
+					 cfg->src_path, strerror(errno));
+			return CORE_WRITE_ERROR;
+		}
+	}
+
+	/* Open the target read-only and rewind to the start. */
+	dst = open(cfg->dst_path, O_RDONLY);
+	if(dst < 0) {
+		if(err_msg != NULL && err_msg_len > 0)
+			snprintf(err_msg, err_msg_len,
+				 "cannot open target %s: %s",
+				 cfg->dst_path, strerror(errno));
+		goto out;
+	}
+	if(lseek(dst, 0, SEEK_SET) != 0) {
+		if(err_msg != NULL && err_msg_len > 0)
+			snprintf(err_msg, err_msg_len,
+				 "cannot rewind target: %s", strerror(errno));
+		goto out;
+	}
+
+	char * sbuf = malloc(WRITE_CHUNK);
+	char * dbuf = malloc(WRITE_CHUNK);
+	if(sbuf == NULL || dbuf == NULL) {
+		if(err_msg != NULL && err_msg_len > 0)
+			snprintf(err_msg, err_msg_len, "out of memory");
+		goto out;
+	}
+
+	uint64_t verified = 0;
+	bool cancelled = false;
+	bool io_error = false;
+
+	for (;;) {
+		if(w->cancel_requested != NULL && *w->cancel_requested) {
+			cancelled = true;
+			break;
+		}
+
+		/* Read one chunk from the source (decoded if xz). */
+		ssize_t sn;
+		if(xz != NULL) {
+			sn = core_xz_read(xz, sbuf, WRITE_CHUNK, NULL);
+		} else {
+			sn = read(src, sbuf, WRITE_CHUNK);
+		}
+		if(sn < 0) {
+			io_error = true;
+			if(err_msg != NULL && err_msg_len > 0)
+				snprintf(err_msg, err_msg_len,
+					 "source read error: %s", strerror(errno));
+			break;
+		}
+
+		/* Read the same number of bytes from the target. A short read
+		 * here means the target is truncated relative to the source. */
+		ssize_t dn = read(dst, dbuf, (size_t)sn);
+		if(dn < 0) {
+			io_error = true;
+			if(err_msg != NULL && err_msg_len > 0)
+				snprintf(err_msg, err_msg_len,
+					 "target read error: %s", strerror(errno));
+			break;
+		}
+		if(dn != sn) {
+			/* Source ended (sn==0) but target still has data, or the
+			 * target is shorter than the source. */
+			if(err_msg != NULL && err_msg_len > 0)
+				snprintf(err_msg, err_msg_len,
+					 "size mismatch at offset %llu: source "
+					 "has %zd more bytes than target",
+					 (unsigned long long)verified,
+					 sn - (dn > 0 ? dn : 0));
+			io_error = true;
+			break;
+		}
+		if(sn == 0) break; /* both ended cleanly: verified to the end */
+
+		/* Byte-compare this chunk. On mismatch, locate the exact first
+		 * differing byte so the error offset is precise (not just the
+		 * chunk boundary). */
+		if(memcmp(sbuf, dbuf, (size_t)sn) != 0) {
+			uint64_t off = verified;
+			for(ssize_t b = 0; b < sn; b++) {
+				if(sbuf[b] != dbuf[b]) { off += (uint64_t)b; break; }
+			}
+			if(err_msg != NULL && err_msg_len > 0)
+				snprintf(err_msg, err_msg_len,
+					 "verification failed: data mismatch at "
+					 "offset %llu",
+					 (unsigned long long)off);
+			io_error = true;
+			break;
+		}
+
+		verified += (uint64_t)sn;
+		if(w->progress != NULL) {
+			w->progress(verified, cfg->total_bytes, w->progress_user);
+		}
+	}
+
+	if(!io_error && !cancelled && cfg->total_bytes > 0 &&
+	   verified != cfg->total_bytes) {
+		io_error = true;
+		if(err_msg != NULL && err_msg_len > 0)
+			snprintf(err_msg, err_msg_len,
+				 "size mismatch: verified %llu of %llu bytes",
+				 (unsigned long long)verified,
+				 (unsigned long long)cfg->total_bytes);
+	}
+
+	if(cancelled) {
+		result = CORE_WRITE_CANCELLED;
+	} else if(io_error) {
+		result = CORE_WRITE_ERROR;
+	} else {
+		result = CORE_WRITE_OK;
+	}
+
+	free(sbuf);
+	free(dbuf);
+out:
+	if(xz != NULL) core_xz_close(xz);
+	if(src >= 0) close(src);
+	if(dst >= 0) close(dst);
+	return result;
+}

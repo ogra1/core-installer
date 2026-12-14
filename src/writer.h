@@ -64,4 +64,19 @@ typedef struct {
 core_write_result_t core_writer_run(core_writer_t * w, char * err_msg,
 				    size_t err_msg_len);
 
+/**
+ * Verify a completed write (blocking). Re-reads the source image (decoded if
+ * xz) and the target from offset 0 and byte-compares them chunk by chunk,
+ * reporting progress through the same callback. Use after core_writer_run()
+ * returned CORE_WRITE_OK to confirm what landed on disk matches the source
+ * (catches silent corruption / bad media).
+ *
+ * Returns CORE_WRITE_OK if every byte matches, CORE_WRITE_ERROR on a
+ * mismatch / I/O error / size discrepancy (*err_msg gets a short message),
+ * or CORE_WRITE_CANCELLED if cancel_requested is set. The source must be
+ * readable (for a mount-scanned source, re-mount it first - see app.c).
+ */
+core_write_result_t core_writer_verify(core_writer_t * w, char * err_msg,
+				       size_t err_msg_len);
+
 #endif /* WRITER_H */
