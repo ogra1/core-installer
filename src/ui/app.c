@@ -33,6 +33,13 @@ extern const lv_image_dsc_t img_ubuntu_logo;
 /*---- Decision A: source-image discovery state -------------------------- */
 static core_source_t g_source;            /* discovered install source image */
 static bool g_source_found = false;       /* whether discovery succeeded */
+/* Retry discovery: on real hardware (especially UAS USB sticks) the source
+ * partition may not be ready when app_init runs. An lv_timer retries every
+ * 500 ms for up to ~15 s, updating the UI as soon as the image appears. */
+static lv_obj_t * g_source_label = NULL;  /* SELECT-screen source info label */
+static lv_timer_t * g_source_retry_timer = NULL;
+static int g_source_retries = 0;
+#define SOURCE_RETRY_MAX 30               /* 30 * 500 ms = 15 s */
 static bool g_source_mount_active = false;/* source partition currently mounted
 					   * (false after a write released it, so
 					   * a retry re-mounts; see app_start_write) */
@@ -156,6 +163,8 @@ static void ui_verify_finish(core_write_result_t result);
 static void ev_verify_cancel(lv_event_t * e);
 static void ev_verify(lv_event_t * e);
 static void build_verify(void);
+static void source_retry_cb(lv_timer_t * timer);
+static void rebuild_disk_list(void);
 static void * writer_thread(void * arg);
 static void build_confirm(void);
 static lv_obj_t * make_disk_row(lv_obj_t * parent, const core_disk_t * disk);
@@ -873,6 +882,33 @@ static void ev_key_esc(lv_event_t * e)
 		if(cancel_btns[active_screen] != NULL) {
 			lv_obj_send_event(cancel_btns[active_screen],
 					  LV_EVENT_CLICKED, NULL);
+		} else if(active_screen == SCREEN_SELECT) {
+			/* ESC on the start page: re-scan for the source image
+			 * (useful when a slow USB stick was not ready at boot,
+			 * or after re-inserting media). Restarts the retry
+			 * timer if it had given up. */
+			g_source_found = core_source_discover(&g_source);
+			g_source_mount_active = g_source_found &&
+					     g_source.mountpoint[0] != '\0';
+			if(g_source_found) {
+				if(g_source_label != NULL)
+					lv_label_set_text(g_source_label,
+							   source_line());
+				rebuild_disk_list();
+				if(btn_install_select != NULL)
+					set_button_enabled(btn_install_select,
+							   true);
+			} else {
+				/* Not found yet: restart the retry timer so
+				 * the UI keeps polling (user may have just
+				 * inserted the stick). */
+				if(g_source_retry_timer == NULL) {
+					g_source_retries = 0;
+					g_source_retry_timer =
+						lv_timer_create(source_retry_cb,
+								500, NULL);
+				}
+			}
 		} else {
 			app_goto(SCREEN_SELECT);
 		}
@@ -1056,8 +1092,8 @@ static void build_select(void)
 	/* Sub-title / source image info, left-aligned. */
 	make_label(content, "Select the target device for the installation.",
 		   &lv_font_ubuntu_R_14, YARU_FG);
-	make_label(content, source_line(),
-		   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
+	g_source_label = make_label(content, source_line(),
+				   &lv_font_ubuntu_R_12, YARU_FG_INSENSITIVE);
 
 	/* Target disk list, full width, vertically scrollable so systems with
 	 * many disks can pick from all of them. The list caps its height; when the
@@ -1565,6 +1601,95 @@ static void * writer_thread(void * arg)
 	return NULL;
 }
 
+/*---- Source discovery retry (real-hardware USB timing) ------------------
+ * On real hardware (especially UAS USB sticks) the source partition may not
+ * be enumerated when app_init runs. This timer retries discovery every 500 ms
+ * for up to SOURCE_RETRY_MAX attempts. When the image appears: update the
+ * source label, rebuild the disk list (the stick is now excludable), and
+ * enable the Install button. */
+
+/* Re-enumerate disks (with the now-known source exclusion) and rebuild the
+ * SELECT-screen disk list rows in place. */
+static void rebuild_disk_list(void)
+{
+	if(g_disk_list == NULL) return;
+
+	/* Resolve the stick to exclude (now that the source is known). */
+	char exclude_disk[32] = "";
+	if(g_source_found && g_source.mount_device[0] != '\0') {
+		core_disk_whole_name(g_source.mount_device, exclude_disk,
+				     sizeof(exclude_disk));
+	}
+
+	/* Clear existing rows/messages. */
+	lv_obj_clean(g_disk_list);
+
+	g_disk_count = core_disks_enumerate(g_disks, CORE_MAX_DISKS,
+					    exclude_disk);
+	g_selected_disk = 0;
+
+	uint64_t need = 0;
+	if(g_source_found) {
+		need = g_source.uncompressed_bytes ? g_source.uncompressed_bytes
+						   : g_source.bytes;
+	}
+	g_disk_count_visible = 0;
+	int too_small = 0;
+	for(int i = 0; i < g_disk_count; i++) {
+		if(!core_disk_fits(&g_disks[i], need)) {
+			too_small++;
+			continue;
+		}
+		lv_obj_t * row = make_disk_row(g_disk_list, &g_disks[i]);
+		lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+		g_disk_visible[g_disk_count_visible] = i;
+		g_disk_count_visible++;
+	}
+	if(g_disk_count_visible > 0) {
+		lv_obj_t * first = lv_obj_get_child(g_disk_list, 0);
+		if(first != NULL) lv_obj_add_state(first, LV_STATE_CHECKED);
+		g_selected_disk = g_disk_visible[0];
+	} else if(too_small > 0) {
+		char needbuf[32];
+		core_fmt_size(need, needbuf, sizeof(needbuf));
+		char msg[128];
+		snprintf(msg, sizeof(msg),
+			 "No disk is large enough (needs %s).", needbuf);
+		make_label(g_disk_list, msg, &lv_font_ubuntu_R_14,
+			   YARU_FG_INSENSITIVE);
+	} else {
+		make_label(g_disk_list, "No installable disks found.",
+			   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
+	}
+}
+
+static void source_retry_cb(lv_timer_t * timer)
+{
+	g_source_retries++;
+
+	g_source_found = core_source_discover(&g_source);
+	g_source_mount_active = g_source_found &&
+				g_source.mountpoint[0] != '\0';
+
+	if(g_source_found) {
+		/* Success: update the UI and stop retrying. */
+		if(g_source_label != NULL)
+			lv_label_set_text(g_source_label, source_line());
+		rebuild_disk_list();
+		if(btn_install_select != NULL)
+			set_button_enabled(btn_install_select, true);
+		lv_timer_delete(timer);
+		g_source_retry_timer = NULL;
+		return;
+	}
+
+	if(g_source_retries >= SOURCE_RETRY_MAX) {
+		/* Give up: leave the "no image" message as-is. */
+		lv_timer_delete(timer);
+		g_source_retry_timer = NULL;
+	}
+}
+
 void app_init(lv_display_t * disp)
 {
 	(void)disp;
@@ -1578,6 +1703,18 @@ void app_init(lv_display_t * disp)
 	g_source_mount_active = g_source_found && g_source.mountpoint[0] != '\0';
 
 	build_select();
+
+	/* Real-hardware timing: on machines with UAS USB sticks (or slow
+	 * enumeration) the source partition may not be ready yet. Start a
+	 * retry timer that re-checks every 500 ms for up to ~15 s and updates
+	 * the UI as soon as the image appears. (On the nested-QEMU harness the
+	 * source is a virtio disk and is always ready instantly, so the timer
+	 * never fires there.) Created AFTER build_select so g_source_label is
+	 * already set when the first tick fires. */
+	if(!g_source_found) {
+		g_source_retries = 0;
+		g_source_retry_timer = lv_timer_create(source_retry_cb, 500, NULL);
+	}
 	build_confirm();
 	build_writing();
 	build_verify();
@@ -1644,6 +1781,11 @@ static void card_slide_done_cb(lv_anim_t * a)
 
 void app_goto(app_screen_t screen)
 {
+	/* Already on this screen: nothing to do (prevents a pointless
+	 * slide-in animation that looks like a "restart" when ESC is pressed
+	 * on the SELECT screen). */
+	if((int)screen == active_screen) return;
+
 	lv_obj_t * target = NULL;
 	app_screen_t prev_screen = active_screen;
 	switch(screen) {
