@@ -1620,6 +1620,13 @@ static void rebuild_disk_list(void)
 {
 	if(g_disk_list == NULL) return;
 
+	/* add_focusable() targets cur_group. rebuild_disk_list runs from the
+	 * retry timer AFTER all screens are built, so cur_group is whatever
+	 * the last build_* set it to (SCREEN_ERROR). We must point it at the
+	 * SELECT group for the duration of the rebuild, then restore it. */
+	lv_group_t * saved_group = cur_group;
+	cur_group = scr_group[SCREEN_SELECT];
+
 	/* Resolve the stick to exclude (now that the source is known). */
 	char exclude_disk[32] = "";
 	if(g_source_found && g_source.mount_device[0] != '\0') {
@@ -1689,6 +1696,8 @@ static void rebuild_disk_list(void)
 		make_label(g_disk_list, "No installable disks found.",
 			   &lv_font_ubuntu_R_14, YARU_FG_INSENSITIVE);
 	}
+
+	cur_group = saved_group;
 }
 
 static void source_retry_cb(lv_timer_t * timer)
