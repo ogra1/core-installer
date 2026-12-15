@@ -29,6 +29,9 @@ carries the Core image to install on its data partition.
 ## Status
 
 **v1** — feature-complete and pre-production-clean (2026-12-14).
+Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE));
+third-party components and their licenses are listed in
+[assets/ATTRIBUTIONS.md](assets/ATTRIBUTIONS.md).
 Validated end-to-end: real hardware installs (incl. a Secure Boot
 machine), byte-for-byte verified writes in a nested-QEMU harness, full
 UI flow driven by automated keyboard/mouse input.
