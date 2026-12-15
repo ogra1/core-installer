@@ -1627,7 +1627,22 @@ static void rebuild_disk_list(void)
 				     sizeof(exclude_disk));
 	}
 
-	/* Clear existing rows/messages. */
+	/* Clear existing rows/messages. IMPORTANT: lv_obj_clean uses
+	 * obj_delete_core which does NOT remove objects from their focus
+	 * group (only lv_obj_delete does). Remove the disk-list children
+	 * from the SELECT group first to avoid dangling pointers that break
+	 * keyboard navigation after the rebuild. (Only the list children -
+	 * the Install button and other non-list focusables stay in the
+	 * group.) */
+	{
+		lv_group_t * grp = scr_group[SCREEN_SELECT];
+		uint32_t cnt = lv_obj_get_child_count(g_disk_list);
+		for(uint32_t i = 0; i < cnt; i++) {
+			lv_obj_t * child = lv_obj_get_child(g_disk_list, i);
+			if(child != NULL && lv_obj_get_group(child) == grp)
+				lv_group_remove_obj(child);
+		}
+	}
 	lv_obj_clean(g_disk_list);
 
 	g_disk_count = core_disks_enumerate(g_disks, CORE_MAX_DISKS,
@@ -1653,7 +1668,14 @@ static void rebuild_disk_list(void)
 	}
 	if(g_disk_count_visible > 0) {
 		lv_obj_t * first = lv_obj_get_child(g_disk_list, 0);
-		if(first != NULL) lv_obj_add_state(first, LV_STATE_CHECKED);
+		if(first != NULL) {
+			lv_obj_add_state(first, LV_STATE_CHECKED);
+			/* Set keyboard focus on the first row so arrow keys
+			 * work immediately after the rebuild (the original
+			 * build_select relies on app_init's focus setup which
+			 * does not re-run here). */
+			lv_group_focus_obj(first);
+		}
 		g_selected_disk = g_disk_visible[0];
 	} else if(too_small > 0) {
 		char needbuf[32];
