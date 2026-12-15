@@ -73,7 +73,7 @@ KVER="${CORE_KVER:-$(uname -r)}"
 # dracut would reverse-resolve and pull in every hid-* device driver.
 # Forward dependencies (e.g. usbhid -> hid) are resolved automatically.
 DRIVERS="drm drm_kms_helper \
-virtio_gpu virtio_input usbhid hid-generic \
+virtio_gpu virtio_input usbhid hid hid-generic usbkbd usbmouse \
 usb_storage uas nvme ahci libahci \
 mmc_block sdhci sdhci-pci sdhci-acpi sdhci-pltfm \
 vfat nls_ascii ext4"

@@ -35,7 +35,8 @@ mkdir -m 0755 -p /tmp /run /images
 KVER=$(uname -r)
 for m in virtio_pci virtio_gpu virtio_input \
          drm drm_kms_helper \
-         usbhid hid-generic xhci_pci ehci_pci uhci_hcd \
+         hid usbhid hid-generic usbkbd usbmouse \
+         xhci_pci ehci_pci uhci_hcd \
          ahci libahci sd_mod usb_storage uas nvme \
          mmc_block sdhci sdhci-pci sdhci-acpi sdhci-pltfm \
          vfat nls_ascii ext4; do

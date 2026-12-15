@@ -37,6 +37,7 @@ static bool g_source_found = false;       /* whether discovery succeeded */
  * partition may not be ready when app_init runs. An lv_timer retries every
  * 500 ms for up to ~15 s, updating the UI as soon as the image appears. */
 static lv_obj_t * g_source_label = NULL;  /* SELECT-screen source info label */
+static lv_obj_t * g_writing_label = NULL; /* WRITING-screen source name label */
 static lv_timer_t * g_source_retry_timer = NULL;
 static int g_source_retries = 0;
 #define SOURCE_RETRY_MAX 30               /* 30 * 500 ms = 15 s */
@@ -894,6 +895,9 @@ static void ev_key_esc(lv_event_t * e)
 				if(g_source_label != NULL)
 					lv_label_set_text(g_source_label,
 							   source_line());
+				if(g_writing_label != NULL)
+					lv_label_set_text(g_writing_label,
+							   g_source.name);
 				rebuild_disk_list();
 				if(btn_install_select != NULL)
 					set_button_enabled(btn_install_select,
@@ -1289,8 +1293,10 @@ static void build_writing(void)
 
 	lv_obj_t * content = make_dialog_header(card, "Writing image");
 
-	make_label(content, g_source_found ? g_source.name : "(no source image)",
-		   &lv_font_ubuntu_M_16, YARU_FG);
+	g_writing_label = make_label(content,
+				    g_source_found ? g_source.name
+						   : "(no source image)",
+				    &lv_font_ubuntu_M_16, YARU_FG);
 
 	lv_obj_t * bar = lv_bar_create(content);
 	lv_obj_set_size(bar, LV_PCT(100), 14);
@@ -1675,6 +1681,8 @@ static void source_retry_cb(lv_timer_t * timer)
 		/* Success: update the UI and stop retrying. */
 		if(g_source_label != NULL)
 			lv_label_set_text(g_source_label, source_line());
+		if(g_writing_label != NULL)
+			lv_label_set_text(g_writing_label, g_source.name);
 		rebuild_disk_list();
 		if(btn_install_select != NULL)
 			set_button_enabled(btn_install_select, true);

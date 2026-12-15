@@ -38,7 +38,7 @@ installkernel() {
     # (usbhid -> hid) are resolved automatically.
     hostonly='' instmods \
         drm drm_kms_helper \
-        virtio_gpu virtio_input usbhid hid-generic \
+        virtio_gpu virtio_input usbhid hid hid-generic usbkbd usbmouse \
         usb_storage uas nvme ahci libahci \
         mmc_block sdhci sdhci-pci sdhci-acpi sdhci-pltfm \
         vfat nls_ascii ext4
