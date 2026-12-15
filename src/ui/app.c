@@ -1780,11 +1780,36 @@ void app_indev_attached(lv_indev_t * indev, lv_evdev_type_t type)
 	bool is_keypad = (type == LV_EVDEV_TYPE_KEY)
 		|| lv_indev_get_type(indev) == LV_INDEV_TYPE_KEYPAD;
 
+	/* Diagnostic: log to /dev/kmsg so the user can check dmesg after
+	 * install (no serial console available on all target hardware). */
+	{
+		FILE * kmsg = fopen("/dev/kmsg", "w");
+		if(kmsg) {
+			fprintf(kmsg, "core-installer: indev attached: evdev_type=%d "
+				"lvgl_type=%d is_pointer=%d is_keypad=%d\n",
+				(int)type, (int)lv_indev_get_type(indev),
+				(int)is_pointer, (int)is_keypad);
+			fclose(kmsg);
+		}
+	}
+
 	if(is_pointer && cursor_obj) {
 		lv_indev_set_cursor(indev, cursor_obj);
 	}
 	if(is_keypad && focus_group) {
 		lv_indev_set_group(indev, focus_group);
+		/* Composite USB devices (e.g. Keychron K7 Pro) create multiple
+		 * evdev nodes; each discovery callback only links ITS OWN indev.
+		 * Link ALL other existing keypad indevs to the current group
+		 * too, so keyboard events from any of them are delivered even
+		 * on the initial screen (where app_goto has not run yet). */
+		lv_indev_t * other = NULL;
+		while((other = lv_indev_get_next(other)) != NULL) {
+			if(other != indev &&
+			   lv_indev_get_type(other) == LV_INDEV_TYPE_KEYPAD) {
+				lv_indev_set_group(other, focus_group);
+			}
+		}
 	}
 }
 
