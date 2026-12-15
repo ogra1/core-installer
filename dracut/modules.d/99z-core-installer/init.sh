@@ -36,7 +36,8 @@ KVER=$(uname -r)
 for m in virtio_pci virtio_gpu virtio_input \
          drm drm_kms_helper \
          usbhid hid-generic xhci_pci ehci_pci uhci_hcd \
-         ahci sd_mod usb_storage nvme \
+         ahci libahci sd_mod usb_storage uas nvme \
+         mmc_block sdhci sdhci-pci sdhci-acpi sdhci-pltfm \
          vfat nls_ascii ext4; do
     modprobe $m 2>/dev/null
 done

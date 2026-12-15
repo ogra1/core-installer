@@ -39,7 +39,8 @@ installkernel() {
     hostonly='' instmods \
         drm drm_kms_helper \
         virtio_gpu virtio_input usbhid hid-generic \
-        usb_storage nvme \
+        usb_storage uas nvme ahci libahci \
+        mmc_block sdhci sdhci-pci sdhci-acpi sdhci-pltfm \
         vfat nls_ascii ext4
     return 0
 }

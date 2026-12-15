@@ -74,7 +74,9 @@ KVER="${CORE_KVER:-$(uname -r)}"
 # Forward dependencies (e.g. usbhid -> hid) are resolved automatically.
 DRIVERS="drm drm_kms_helper \
 virtio_gpu virtio_input usbhid hid-generic \
-usb_storage nvme vfat nls_ascii ext4"
+usb_storage uas nvme ahci libahci \
+mmc_block sdhci sdhci-pci sdhci-acpi sdhci-pltfm \
+vfat nls_ascii ext4"
 
 OUT="${BUILD_DIR}/initrd.img"
 rm -f "$OUT"
